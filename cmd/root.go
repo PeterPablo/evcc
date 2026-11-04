@@ -519,7 +519,7 @@ func runRoot(cmd *cobra.Command, args []string) {
 	}, viper.ConfigFileUsed(), remoteAccess)
 
 	// skip update check for dev and nightly builds, reduces api load
-	if util.Version != util.DevVersion && !strings.Contains(util.Version, "-dev.") {
+	if util.BaseVersion() != util.DevVersion && !strings.Contains(util.Version, "-dev.") {
 		go updater.Run(log, httpd, valueChan)
 	}
 
