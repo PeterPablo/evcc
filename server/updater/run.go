@@ -16,7 +16,7 @@ func Run(log *util.Logger, httpd webServer, outChan chan<- util.Param) {
 	}
 
 	c := make(chan *github.RepositoryRelease, 1)
-	go u.watchReleases(util.Version, c) // endless
+	go u.watchReleases(util.BaseVersion(), c) // endless
 
 	for rel := range c {
 		u.Send("availableVersion", *rel.TagName)
