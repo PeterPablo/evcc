@@ -463,12 +463,13 @@ export default defineComponent({
 		heatingLoadpoints(): Set<string> {
 			const loadpoints = store.state.loadpoints || [];
 			return new Set(
-				loadpoints.filter((lp) => lp.chargerFeatureIntegratedDevice).map((lp) => lp.title),
+				loadpoints.filter((lp) => lp.chargerFeatureIntegratedDevice).map((lp) => lp.title)
 			);
 		},
 		currentSessions() {
 			const sessions = this.sessionsWithDefaults.filter(
-				(session) => this.showHeatingSessions || !this.heatingLoadpoints.has(session.loadpoint),
+				(session) =>
+					this.showHeatingSessions || !this.heatingLoadpoints.has(session.loadpoint)
 			);
 			return sessions.filter((session) => {
 				const date = new Date(session.created);
