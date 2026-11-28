@@ -1497,7 +1497,11 @@
       "savingsTooltip": "Compared to buying the consumed {energy} from the grid.",
       "versus": "{value} vs. {reference}"
     },
-    "title": "Energy"
+    "title": "Energy",
+    "loadpointShares": "Energy and solar share per load point",
+    "loadpointEnergy": "Energy per load point",
+    "loadpointSolar": "Solar share per load point",
+    "loadpointSharesHint": "The solar share refers to the energy that can be attributed to a source; that is less than the device's consumption."
   },
   "issue": {
     "additional": {

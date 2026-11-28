@@ -1322,7 +1322,11 @@
       "savingsTooltip": "Im Vergleich zum Bezug der verbrauchten {energy} aus dem Netz.",
       "versus": "{value} statt {reference}"
     },
-    "title": "Energie"
+    "title": "Energie",
+    "loadpointShares": "Energie und Solaranteil je Ladepunkt",
+    "loadpointEnergy": "Energie je Ladepunkt",
+    "loadpointSolar": "Sonnenanteil je Ladepunkt",
+    "loadpointSharesHint": "Der Solaranteil bezieht sich auf die Energie, die sich den Quellen zuordnen laesst; sie ist kleiner als der Verbrauch des Geraets."
   },
   "footer": {
     "community": {
