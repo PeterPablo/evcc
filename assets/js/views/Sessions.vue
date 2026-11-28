@@ -159,6 +159,7 @@
 						:sessions="currentSessions"
 						:vehicleFilter="vehicleFilter"
 						:loadpointFilter="loadpointFilter"
+						:heatingLoadpoints="heatingLoadpoints"
 						:currency="currency"
 						@show-session="showDetails"
 					/>
