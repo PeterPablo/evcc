@@ -19,6 +19,18 @@ export interface Session {
   co2PerKWh?: number | null;
 }
 
+/**
+ * The fields the grouped charts read from a row. A `Session` satisfies it, and so does a
+ * row built from the metrics history, where no session row exists at all (energy and
+ * solar share per load point after integrated devices stopped being sessions).
+ */
+export interface GroupedRow {
+  loadpoint?: string;
+  vehicle?: string;
+  chargedEnergy: number;
+  solarPercentage?: number;
+}
+
 export interface Legend {
   label: string;
   color: any;

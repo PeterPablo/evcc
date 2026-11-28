@@ -23,7 +23,7 @@ import echartsChart from "@/mixins/echartsChart";
 import formatter from "@/mixins/formatter";
 import colors, { dimColor } from "@/colors";
 import LegendList from "./LegendList.vue";
-import { GROUPS, type Session } from "./types.ts";
+import { GROUPS, type GroupedRow } from "./types.ts";
 import type { DeviceColors } from "@/types/evcc";
 
 export default defineComponent({
@@ -31,7 +31,7 @@ export default defineComponent({
 	components: { LegendList },
 	mixins: [formatter, echartsChart],
 	props: {
-		sessions: { type: Array as PropType<Session[]>, default: () => [] },
+		sessions: { type: Array as PropType<GroupedRow[]>, default: () => [] },
 		groupBy: {
 			type: String as PropType<Exclude<GROUPS, GROUPS.NONE>>,
 			default: GROUPS.LOADPOINT,
@@ -44,12 +44,12 @@ export default defineComponent({
 			const aggregatedData: Record<string, { grid: number; self: number }> = {};
 
 			this.sessions.forEach((session) => {
-				const groupKey = session[this.groupBy];
+				const groupKey = session[this.groupBy] ?? "";
 				if (!aggregatedData[groupKey]) {
 					aggregatedData[groupKey] = { grid: 0, self: 0 };
 				}
 				const charged = session.chargedEnergy;
-				const self = (charged / 100) * session.solarPercentage;
+				const self = (charged / 100) * (session.solarPercentage ?? 0);
 				const grid = charged - self;
 				aggregatedData[groupKey].self += self;
 				aggregatedData[groupKey].grid += grid;
