@@ -15,7 +15,7 @@ import { doughnutOption } from "./echarts";
 import echartsChart from "@/mixins/echartsChart";
 import LegendList from "./LegendList.vue";
 import formatter, { POWER_UNIT } from "@/mixins/formatter";
-import { GROUPS, type Session } from "./types";
+import { GROUPS, type GroupedRow } from "./types";
 import type { DeviceColors } from "@/types/evcc";
 
 export default defineComponent({
@@ -23,7 +23,7 @@ export default defineComponent({
 	components: { LegendList },
 	mixins: [formatter, echartsChart],
 	props: {
-		sessions: { type: Array as PropType<Session[]>, default: () => [] },
+		sessions: { type: Array as PropType<GroupedRow[]>, default: () => [] },
 		groupBy: { type: String as PropType<GROUPS>, default: GROUPS.NONE },
 		colorMappings: { type: Object, default: () => ({ loadpoint: {}, vehicle: {}, solar: {} }) },
 		deviceColors: { type: Object as PropType<DeviceColors>, default: () => ({}) },
@@ -35,14 +35,14 @@ export default defineComponent({
 			if (this.groupBy === GROUPS.NONE) {
 				const total = this.sessions.reduce((acc, s) => acc + s.chargedEnergy, 0);
 				const self = this.sessions.reduce(
-					(acc, s) => acc + (s.chargedEnergy / 100) * s.solarPercentage,
+					(acc, s) => acc + (s.chargedEnergy / 100) * (s.solarPercentage ?? 0),
 					0
 				);
 				aggregatedData["self"] = self;
 				aggregatedData["grid"] = total - self;
 			} else {
 				this.sessions.forEach((session) => {
-					const groupKey = session[this.groupBy as "loadpoint" | "vehicle"];
+					const groupKey = session[this.groupBy as "loadpoint" | "vehicle"] ?? "";
 					if (!aggregatedData[groupKey]) {
 						aggregatedData[groupKey] = 0;
 					}

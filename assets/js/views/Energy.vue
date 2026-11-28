@@ -373,6 +373,7 @@
 				<div v-if="hasData" class="d-flex align-items-baseline gap-2 mb-3">
 					<DownloadButton :label="$t('general.download')" :href="downloadHref" />
 				</div>
+				<LoadpointShares :from="from" :to="to" :aggregate="aggregate" />
 			</main>
 		</div>
 	</div>
@@ -389,6 +390,7 @@ import VehicleIcon from "../components/VehicleIcon";
 import SourcesButton from "../components/Energy/SourcesButton.vue";
 import "@h2d2/shopicons/es/regular/batterythreequarters";
 import DownloadButton from "../components/Helper/DownloadButton.vue";
+import LoadpointShares from "../components/Energy/LoadpointShares.vue";
 import PeriodSelector from "../components/Sessions/PeriodSelector.vue";
 import DateNavigator from "../components/Sessions/DateNavigator.vue";
 import PeriodHeader from "../components/Sessions/PeriodHeader.vue";
@@ -480,6 +482,7 @@ export default defineComponent({
 		TopHeader: Header,
 		Card,
 		DownloadButton,
+		LoadpointShares,
 		PeriodSelector,
 		DateNavigator,
 		PeriodHeader,

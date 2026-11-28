@@ -47,21 +47,29 @@ clean::
 install::
 	go install tool
 
+# Vite+ is a devDependency (package.json pins vite-plus), so `npm ci` is enough:
+# prefer the repo's own binary and fall back to a global install.
+VP ?= $(if $(wildcard node_modules/.bin/vp),node_modules/.bin/vp,vp)
+
 # verify vp is Vite+ before running ui tasks
 check-vp::
-	@vp --version 2>/dev/null | grep -q '^vp v' || { echo "vp is not Vite+, see https://viteplus.dev/guide/#install-vp" >&2; exit 1; }
+	@$(VP) --version 2>/dev/null | grep -q '^vp v' || { \
+		echo "vp not found, or not Vite+." >&2; \
+		echo "  run 'npm ci' first - it installs the vite-plus version pinned in package-lock.json;" >&2; \
+		echo "  alternatively install it globally: https://viteplus.dev/guide/#install-vp" >&2; \
+		exit 1; }
 
 install-ui:: check-vp
-	vp install
+	$(VP) install
 
 ui:: check-vp
-	vp run build
+	$(VP) run build
 
 assets::
 	go generate ./...
 
 openapi::
-	vp run openapi
+	$(VP) run openapi
 
 # update the embedded IEEE vendor registry, the registry rejects the Go http client
 oui-update::
@@ -82,7 +90,7 @@ modernize:
 	go tool modernize -test -fix -stringsbuilder=false -omitzero=false ./...
 
 lint-ui::
-	vp run lint
+	$(VP) run lint
 
 license::
 	go tool go-licenses check \
@@ -97,10 +105,10 @@ license::
 	./...
 
 license-ui::
-	vp run license
+	$(VP) run license
 
 test-ui::
-	vp run test
+	$(VP) run test
 
 test::
 	@echo "Running testsuite"

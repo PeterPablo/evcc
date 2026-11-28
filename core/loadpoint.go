@@ -59,6 +59,11 @@ const (
 
 	maxSessionEnergy = 1e3 // kWh, above this a charge rater reading is treated as garbage
 
+	// chargePowerGrace is how many consecutive failed power readings are tolerated before a loadpoint
+	// goes dark. A single blip must not flicker the display; a power outage must not leave yesterday's
+	// wattage standing. At the usual 30 s interval this is 90 s.
+	chargePowerGrace = 3
+
 	chargerSwitchDuration = 60 * time.Second // allow out of sync during this timespan
 	phaseSwitchDuration   = 60 * time.Second // allow out of sync and do not measure phases during this timespan
 	welcomeChargeDuration = 60 * time.Second // keep charging enabled after connect for vehicles requiring it
@@ -84,8 +89,13 @@ type Task = func()
 // Loadpoint is responsible for controlling charge depending on
 // Soc needs and power availability.
 type Loadpoint struct {
-	clock    clock.Clock // mockable time
-	bus      evbus.Bus   // event bus
+	clock clock.Clock // mockable time
+	bus   evbus.Bus   // event bus
+
+	// readings of the previous tick, so a day boundary that no tick falls on can be interpolated
+	// for either way of bookkeeping: the charge meter counter and evcc own accumulator
+	dayReading energyReading
+
 	site     site.API
 	pushChan chan<- messenger.Event // notifications
 	uiChan   chan<- util.Param      // client push messages
@@ -180,6 +190,7 @@ type Loadpoint struct {
 	// cached state
 	status         api.ChargeStatus // Charger status
 	chargePower    float64          // Charging power
+	chargePowerOff int              // consecutive failed power readings
 	chargeCurrents []float64        // Phase currents
 	connectedTime  time.Time        // Time when vehicle was connected
 	connectPending bool             // connect notification deferred until vehicle detection settles
@@ -194,8 +205,6 @@ type Loadpoint struct {
 	chargeDuration          time.Duration // Charge duration
 	connectedDuration       time.Duration // Connection duration
 	energyMetrics           EnergyMetrics // Stats for charged energy by session
-	energyReset             time.Time     // Last reset of energy metrics
-	todayEnergy             float64       // Time-based energy since midnight in Wh
 	chargeRemainingDuration time.Duration // Remaining charge duration
 	chargeRemainingEnergy   float64       // Remaining charge energy in kWh
 	progress                *Progress     // Step-wise progress indicator
@@ -306,10 +315,6 @@ func NewLoadpointFromConfig(log *util.Logger, settings settings.Settings, collec
 	if lp.chargeMeter != nil && collector != nil {
 		lp.chargeEnergy = collector
 
-		if stats, err := collector.EnergyStats(); err == nil {
-			lp.todayEnergy = stats.Today
-		}
-
 		// drop stale readings when the meter no longer reports totals
 		energy, returnEnergy := api.HasCap[api.MeterEnergy](lp.chargeMeter), api.HasCap[api.MeterReturnEnergy](lp.chargeMeter)
 		if err := collector.SetCapabilities(energy, returnEnergy); err != nil {
@@ -352,8 +357,7 @@ func NewLoadpoint(log *util.Logger, settings settings.Settings) *Loadpoint {
 		log:               log,      // logger
 		settings:          settings, // settings
 		clock:             clock,    // mockable time
-		energyReset:       clock.Now(),
-		bus:               bus, // event bus
+		bus:               bus,      // event bus
 		mode:              api.ModeOff,
 		alwaysCharge:      api.AlwaysChargeOff,
 		status:            api.StatusNone,
@@ -624,7 +628,11 @@ func (lp *Loadpoint) evChargeStopHandler() {
 		lp.resetPVTimer()
 	}
 
-	lp.stopSession()
+	// a heating device is metered by its own counter over the whole day; closing the session at
+	// every pause would book only the windows evcc switched the device on
+	if !lp.heatingDevice() {
+		lp.stopSession()
+	}
 }
 
 // evVehicleConnectHandler sends external start event
@@ -651,13 +659,15 @@ func (lp *Loadpoint) evVehicleConnectHandler() {
 	// immediately allow pv mode activity
 	lp.elapsePVTimer()
 
-	// create charging session
-	lp.createSession()
-
-	// reset energy-based charging plan offset, integrated devices keep counting
-	if !lp.chargerHasFeature(api.IntegratedDevice) {
-		lp.planEnergyOffset = 0
+	// create charging session — except for a self-metering heater, whose session is the day: opening one
+	// here would book a start meter from this moment and leave the day split in two rows (measured
+	// 2026-11-01: Brauchwasser's 4.58 kWh in a charging row, both day rows at 0). Patch 0008.
+	if !lp.heatingDevice() {
+		lp.createSession()
 	}
+
+	// reset energy-based charging plan offset
+	lp.planEnergyOffset = 0
 
 	// connect adds the loadpoint's demand
 	lp.triggerOptimizer()
@@ -673,8 +683,11 @@ func (lp *Loadpoint) evVehicleDisconnectHandler() {
 	// re-read odometer to catch delayed update (#30225)
 	lp.vehicleOdometer()
 
-	// session is persisted during evChargeStopHandler which runs before
-	lp.clearSession()
+	// session is persisted during evChargeStopHandler which runs before; a heating device reports
+	// A whenever it rests, so it keeps the day's session (see loadpoint_session.go)
+	if !lp.heatingDevice() {
+		lp.clearSession()
+	}
 
 	// clear locked plan goal on disconnect
 	lp.clearPlanLock()
@@ -683,7 +696,7 @@ func (lp *Loadpoint) evVehicleDisconnectHandler() {
 	lp.ResetMeasuredPhases()
 
 	// energy and duration
-	lp.publishSessionEnergy()
+	lp.energyMetrics.Publish("session", lp)
 	lp.publish(keys.ChargedEnergy, lp.GetChargedEnergy())
 	lp.publish(keys.ConnectedDuration, lp.clock.Since(lp.connectedTime).Round(time.Second))
 
@@ -1014,7 +1027,7 @@ func (lp *Loadpoint) syncCharger() error {
 			return fmt.Errorf("charger enable: %w", err)
 		}
 
-	case shouldBeConsistent && (enabled || lp.connected()):
+	case shouldBeConsistent && !lp.enableStateIsAdvisory() && (enabled || lp.connected()):
 		// ignore disabled state if vehicle was disconnected (!lp.enabled && !lp.connected)
 		lp.log.WARN.Printf("charger out of sync: expected %vd, got %vd", status[lp.enabled], status[enabled])
 	}
@@ -2164,6 +2177,43 @@ func (lp *Loadpoint) pvEnableScalePhases(phases int) bool {
 	return err == nil
 }
 
+// chargePowerFailed records a failed power reading and returns the number of consecutive failures
+// plus whether this tick is the one that turns the loadpoint dark.
+//
+// The retained MQTT value is the reason this exists: an error used to leave both lp.chargePower and the
+// published topic untouched, so a consumer kept showing the last wattage for as long as the outage lasted
+// (measured 2026-11-01: a Stiebel radiator stood at 1807 W for 3,5 h while its plug had no power at all).
+// Going dark means zero for evcc's own arithmetic — never a real measurement — and an erased topic.
+func (lp *Loadpoint) chargePowerFailed() (fails int, dark bool) {
+	lp.Lock()
+	lp.chargePowerOff++
+	fails = lp.chargePowerOff
+	dark = fails == chargePowerGrace
+	if fails >= chargePowerGrace {
+		lp.chargePower = 0
+	}
+	lp.Unlock()
+
+	if dark {
+		// erase instead of publishing a zero as if it were measured — the last value may well have been
+		// zero already (a resting device), and the topic must still stop claiming a reading
+		lp.publish(keys.ChargePower, nil)
+	}
+
+	return fails, dark
+}
+
+// chargePowerOK resets the failure counter and reports whether the reading had been dark before
+func (lp *Loadpoint) chargePowerOK() bool {
+	lp.Lock()
+	defer lp.Unlock()
+
+	was := lp.chargePowerOff >= chargePowerGrace
+	lp.chargePowerOff = 0
+
+	return was
+}
+
 // UpdateChargePowerAndCurrents updates charge meter power and currents for load management
 func (lp *Loadpoint) UpdateChargePowerAndCurrents() float64 {
 	power, err := backoff.RetryWithData(lp.chargeMeter.CurrentPower, modbus.Backoff())
@@ -2171,6 +2221,10 @@ func (lp *Loadpoint) UpdateChargePowerAndCurrents() float64 {
 		lp.Lock()
 		lp.chargePower = power // update value if no error
 		lp.Unlock()
+
+		if lp.chargePowerOK() {
+			lp.log.INFO.Println("charge power: reading is back")
+		}
 
 		lp.log.DEBUG.Printf("charge power: %.0fW", power)
 		lp.publish(keys.ChargePower, power)
@@ -2183,7 +2237,17 @@ func (lp *Loadpoint) UpdateChargePowerAndCurrents() float64 {
 		}
 	} else {
 		power = 0
-		lp.log.ERROR.Printf("charge power: %v", err)
+		fails, dark := lp.chargePowerFailed()
+		switch {
+		case dark:
+			lp.log.WARN.Printf("charge power: no reading for %d ticks, going dark: %v", fails, err)
+		case fails < chargePowerGrace:
+			lp.log.ERROR.Printf("charge power: %v", err)
+		case fails%10 == 0:
+			// a heartbeat while it stays dark, not a line every tick: a 3,5 h outage would otherwise
+			// write 400 identical errors and bury the one line that mattered
+			lp.log.ERROR.Printf("charge power: still dark after %d ticks: %v", fails, err)
+		}
 	}
 
 	// update charge currents
@@ -2297,10 +2361,10 @@ func (lp *Loadpoint) updateChargeVoltages() {
 
 // publish charged energy and duration
 func (lp *Loadpoint) publishChargeProgress() {
-	if f, err := lp.chargeRater.ChargedEnergy(); err == nil {
+	if f, err := lp.sessionChargeEnergy(); err == nil {
 		// workaround for Go-E resetting during disconnect, see
 		// https://github.com/evcc-io/evcc/issues/5092
-		switch session := f - lp.chargedAtStartup; {
+		switch session := f; {
 		case session > maxSessionEnergy:
 			// guard against meters reporting register garbage, see
 			// https://github.com/evcc-io/evcc/issues/32159
@@ -2327,7 +2391,7 @@ func (lp *Loadpoint) publishChargeProgress() {
 	}
 
 	// TODO check if "session" prefix required?
-	lp.publishSessionEnergy()
+	lp.energyMetrics.Publish("session", lp)
 
 	// TODO deprecated: use sessionEnergy instead
 	lp.publish(keys.ChargedEnergy, lp.GetChargedEnergy())
@@ -2363,10 +2427,6 @@ func (lp *Loadpoint) publishEnergyStats() {
 		lp.log.ERROR.Printf("energy stats: %v", err)
 		return
 	}
-
-	lp.Lock()
-	lp.todayEnergy = stats.Today
-	lp.Unlock()
 
 	lp.publish(keys.TodayEnergy, stats.Today)
 	lp.publish(keys.Last24h, stats.Last24h)
@@ -2548,6 +2608,14 @@ func (lp *Loadpoint) shouldBeConsistent() bool {
 	return lp.chargerUpdateCompleted() && lp.phaseSwitchCompleted()
 }
 
+// enableStateIsAdvisory reports whether a difference between the requested and the reported enable
+// state is an observation rather than a fault. A continuous device (heat pump, water heater) runs on
+// its own schedule, so "disabled" means normal operation and the loadpoint must not expect the device
+// to acknowledge its command - the same reason the "disabled but charging" check above skips it.
+func (lp *Loadpoint) enableStateIsAdvisory() bool {
+	return lp.chargerHasFeature(api.Continuous)
+}
+
 // chargerUpdateCompleted returns true if enable command should be already processed by the charger (so we can try to sync charger and loadpoint)
 func (lp *Loadpoint) chargerUpdateCompleted() bool {
 	return lp.clock.Since(lp.chargerSwitched) > chargerSwitchDuration
@@ -2592,12 +2660,14 @@ func (lp *Loadpoint) Update(sitePower, batteryPower float64, consumption, feedin
 
 	lp.energyMetrics.SetEnvironment(greenShare, effPrice, effCo2)
 
+	// Weight the environment with the energy actually consumed, so a counter step that arrives late is not
+	// valued with the environment of the instant it arrived at (see EnergyMetrics.Sample). This runs before
+	// publishChargeProgress, which is what moves the counter.
+	lp.energyMetrics.Sample(lp.chargePower, lp.clock.Now())
+
 	// update ChargeRater here to make sure initial meter update is caught
 	lp.bus.Publish(evChargeCurrent, lp.offeredCurrent)
 	lp.bus.Publish(evChargePower, lp.chargePower)
-
-	// before today's energy is updated, the reset carries over yesterday's total
-	lp.resetDailyEnergy()
 
 	// update progress and soc before status is updated
 	lp.publishChargeProgress()
@@ -2642,6 +2712,8 @@ NO_DIM:
 	lp.publish(keys.VehicleWelcomeActive, lp.welcomeActive())
 	lp.publish(keys.Connected, lp.connected())
 	lp.publish(keys.Charging, lp.charging())
+
+	lp.updateDaySession()
 
 	if sr, ok := api.Cap[api.StatusReasoner](lp.charger); ok && lp.GetStatus() == api.StatusB {
 		if r, err := sr.StatusReason(); err == nil {

@@ -63,6 +63,17 @@
 							</IconSelectItem>
 						</template>
 					</IconSelectGroup>
+					<div v-if="heatingLoadpoints.size" class="d-flex align-items-center gap-2">
+						<input
+							id="showHeatingSessions"
+							v-model="showHeatingSessions"
+							class="form-check-input m-0"
+							type="checkbox"
+						/>
+						<label class="form-check-label" for="showHeatingSessions">
+							{{ $t("sessions.showHeatingSessions") }}
+						</label>
+					</div>
 				</div>
 
 				<Card
@@ -148,6 +159,7 @@
 						:sessions="currentSessions"
 						:vehicleFilter="vehicleFilter"
 						:loadpointFilter="loadpointFilter"
+						:heatingLoadpoints="heatingLoadpoints"
 						:currency="currency"
 						@show-session="showDetails"
 					/>
@@ -249,6 +261,7 @@ export default defineComponent({
 	data() {
 		return {
 			sessions: [] as Session[],
+			showHeatingSessions: false,
 			selectedType: (settings.sessionsType || TYPES.SOLAR) as TYPES,
 			selectedGroup: (settings.sessionsGroup || GROUPS.NONE) as GROUPS,
 			selectedSessionId: undefined as number | undefined,
@@ -446,8 +459,20 @@ export default defineComponent({
 				return { ...session, loadpoint, vehicle };
 			});
 		},
+		// integrated devices (heat pump, heater, A/C) record one session per day; the list hides
+		// them unless asked, because they would otherwise dominate it
+		heatingLoadpoints(): Set<string> {
+			const loadpoints = store.state.loadpoints || [];
+			return new Set(
+				loadpoints.filter((lp) => lp.chargerFeatureIntegratedDevice).map((lp) => lp.title)
+			);
+		},
 		currentSessions() {
-			return this.sessionsWithDefaults.filter((session) => {
+			const sessions = this.sessionsWithDefaults.filter(
+				(session) =>
+					this.showHeatingSessions || !this.heatingLoadpoints.has(session.loadpoint)
+			);
+			return sessions.filter((session) => {
 				const date = new Date(session.created);
 				switch (this.period) {
 					case PERIODS.MONTH:

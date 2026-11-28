@@ -224,7 +224,7 @@ func createMockSessions(db *session.DB, clock *clock.Mock) []*session.Session {
 	return sessions
 }
 
-func TestIntegratedDeviceEnergyReset(t *testing.T) {
+func TestResetHeatingSession(t *testing.T) {
 	var err error
 	serverdb.Instance, err = serverdb.New("sqlite", ":memory:")
 	require.NoError(t, err)
@@ -246,79 +246,60 @@ func TestIntegratedDeviceEnergyReset(t *testing.T) {
 	}
 
 	charger := &FeatureDecorator{Charger: cc, FeatureDescriber: fd}
-	fd.EXPECT().Features().AnyTimes().Return([]api.Feature{api.IntegratedDevice})
+	fd.EXPECT().Features().AnyTimes().Return([]api.Feature{
+		api.Heating, api.IntegratedDevice,
+	})
+
+	mm := api.NewMockMeter(ctrl)
+	me := api.NewMockMeterEnergy(ctrl)
+
+	type EnergyDecorator struct {
+		api.Meter
+		api.MeterEnergy
+	}
+
+	cm := &EnergyDecorator{Meter: mm, MeterEnergy: me}
 
 	lp := &Loadpoint{
 		log:         util.NewLogger("foo"),
 		clock:       clock,
 		db:          db,
 		charger:     charger,
-		chargeMeter: newChargeMeter(nil),
+		chargeMeter: newChargeMeter(cm),
 	}
 
-	// connect resets session energy, no session
-	lp.energyMetrics.Update(1)
+	// create session
+	me.EXPECT().TotalEnergy().Return(1.0, nil)
 	lp.createSession()
-	assert.Nil(t, lp.session)
-	assert.Zero(t, lp.energyMetrics.TotalWh())
+	require.NotNil(t, lp.session)
+	assert.True(t, lp.session.Created.IsZero())
 
-	// charge start and stop persist nothing
+	// actually mark session as started
+	lp.session.Created = clock.Now()
+	assert.Equal(t, clock.Now(), lp.session.Created)
+
+	clock.Add(36 * time.Hour)
+	// one meter read per tick since 0007: the reading is taken once and shared by the boundary, the
+	// session creation and the energy write
+	me.EXPECT().TotalEnergy().Return(1.0, nil)
+
+	lp.updateDaySession()
+	require.NotNil(t, lp.session)
+	// the day is the session: it starts at the day boundary, not at the first boost
+	dayBoundary := time.Date(1970, 1, 2, 0, 0, 0, 0, clock.Now().Location())
+	assert.Equal(t, dayBoundary, lp.session.Created)
+
 	lp.updateSession(sessionStart(lp))
+	// starting does not re-date a session that the day boundary already labelled
+	assert.Equal(t, dayBoundary, lp.session.Created)
+
+	me.EXPECT().TotalEnergy().Return(3.0, nil)
 	lp.stopSession()
 
-	var count int64
-	require.NoError(t, serverdb.Instance.Model(&session.Session{}).Count(&count).Error)
-	assert.Zero(t, count)
-
-	// same day keeps session energy
-	lp.energyMetrics.Update(2)
-	clock.Add(time.Hour)
-	lp.resetDailyEnergy()
-	assert.Equal(t, 2e3, lp.energyMetrics.TotalWh())
-
-	// next day resets once
-	clock.Add(36 * time.Hour)
-	lp.resetDailyEnergy()
-	assert.Zero(t, lp.energyMetrics.TotalWh())
-
-	lp.energyMetrics.Update(3)
-	lp.resetDailyEnergy()
-	assert.Equal(t, 3e3, lp.energyMetrics.TotalWh())
-}
-
-func TestIntegratedDeviceChargedEnergy(t *testing.T) {
-	ctrl := gomock.NewController(t)
-
-	type FeatureDecorator struct {
-		api.Charger
-		api.FeatureDescriber
-	}
-
-	fd := api.NewMockFeatureDescriber(ctrl)
-	fd.EXPECT().Features().AnyTimes().Return([]api.Feature{api.IntegratedDevice})
-
-	lp := &Loadpoint{
-		charger: &FeatureDecorator{Charger: api.NewMockCharger(ctrl), FeatureDescriber: fd},
-	}
-
-	// time-based energy wins over session energy
-	lp.energyMetrics.Update(1)
-	lp.todayEnergy = 2000
-	assert.Equal(t, 2000.0, lp.GetChargedEnergy())
-
-	// plan set at 2kWh, 1.5kWh consumed until midnight
-	lp.planEnergyOffset = 2
-	lp.todayEnergy = 3500
-	assert.Equal(t, 8.5, lp.remainingPlanEnergy(10))
-
-	clock := clock.NewMock()
-	lp.clock = clock
-	lp.energyReset = clock.Now()
-
-	clock.Add(36 * time.Hour)
-	lp.resetDailyEnergy()
-	lp.todayEnergy = 500
-	assert.Equal(t, 8.0, lp.remainingPlanEnergy(10), "progress survives midnight")
+	assert.NotNil(t, lp.session)
+	assert.Equal(t, clock.Now(), lp.session.Finished)
+	assert.Equal(t, 1.0, *lp.session.MeterStart)
+	assert.Equal(t, 3.0, *lp.session.MeterStop)
 }
 
 func TestFinalizeSessionEnergy(t *testing.T) {

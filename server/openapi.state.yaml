@@ -1194,6 +1194,11 @@ components:
         - priority
         - pvAction
         - pvRemaining
+        - sessionCo2PerKWh
+        - sessionEnergy
+        - sessionPrice
+        - sessionPricePerKWh
+        - sessionSolarPercentage
         - smartCostActive
         - smartCostLimit
         - smartCostNextStart
