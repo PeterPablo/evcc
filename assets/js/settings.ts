@@ -184,7 +184,7 @@ const settings: Settings = reactive({
   priceZoom: readBool(SETTINGS_PRICE_ZOOM),
   hideFeedin: readBool(SETTINGS_HIDE_FEEDIN),
   loadpoints: readJSON(LOADPOINTS),
-  loadpointOrderMode: read(LOADPOINT_ORDER_MODE) || "added",
+  loadpointOrderMode: read(LOADPOINT_ORDER_MODE) || "priority",
   lastBatterySmartCostLimit: readNumber(LAST_BATTERY_SMART_COST_LIMIT),
   lastBatteryGridDischargeLimit: readNumber(LAST_BATTERY_GRID_DISCHARGE_LIMIT),
   lastTargetTime: read(LAST_TARGET_TIME),
