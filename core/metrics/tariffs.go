@@ -143,8 +143,10 @@ func QueryTariffs(from, to time.Time, aggregate string) ([]TariffSlot, error) {
 			return nil, err
 		}
 
+		// the bucket's own start, not its first persisted slot: a bucket whose first slots
+		// are missing still has to line up with the flow and history buckets of the same range
 		tx = db.Instance.Raw(`WITH b(s, e) AS (VALUES ` + bucketValues(buckets(from, to, aggregate)) + `)
-			SELECT MIN(t.ts) AS ts,
+			SELECT b.s AS ts,
 				AVG(t.grid) AS grid, MIN(t.grid) AS grid_min, MAX(t.grid) AS grid_max,
 				AVG(t.feedin) AS feed_in, MIN(t.feedin) AS feed_in_min, MAX(t.feedin) AS feed_in_max,
 				AVG(t.co2) AS co2, AVG(t.temperature) AS temperature

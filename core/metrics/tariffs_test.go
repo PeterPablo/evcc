@@ -85,4 +85,14 @@ func TestQueryTariffs(t *testing.T) {
 	require.InDelta(t, 0.5, *agg[0].GridMax, 0.001)
 	require.InDelta(t, 260, *agg[0].Co2, 0.001)
 	require.InDelta(t, 21, *agg[0].Temperature, 0.001)
+	// the bucket's start, also when its first slots are missing
+	require.Equal(t, slot.Unix(), agg[0].Start.Unix())
+
+	// a bucket that starts before its first slot still reports its own start
+	short, err := QueryTariffs(slot.Add(15*time.Minute), slot.Add(time.Hour), "hour")
+	require.NoError(t, err)
+	require.Len(t, short, 1)
+	require.Equal(t, slot.Add(15*time.Minute).Unix(), short[0].Start.Unix())
+	require.InDelta(t, 0.45, *short[0].Grid, 0.001)
+	require.InDelta(t, 265, *short[0].Co2, 0.001)
 }
