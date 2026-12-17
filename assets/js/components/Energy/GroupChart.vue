@@ -39,7 +39,7 @@ import { energyLabel, hasColorPicker, isBidirectional } from "./groups";
 import { METRICS, type PriceBand, type PriceOverlay } from "./types";
 import { CURRENCY } from "@/types/evcc";
 import {
-	axisScale,
+	co2AxisScale,
 	energyAxisScale,
 	type AxisScale,
 	type EnergyAxisScale,
@@ -234,7 +234,7 @@ export default defineComponent({
 		},
 		// the CO₂ scale counts grams, the way the energy scale counts watt hours
 		co2Scale(): AxisScale {
-			return axisScale(this.axisPeak * 1000);
+			return co2AxisScale(this.axisPeak * 1000);
 		},
 		useSmallUnit(): boolean {
 			if (this.co2) return this.co2Scale.small;
@@ -1034,13 +1034,16 @@ export default defineComponent({
 					forecastYAxis({
 						// automatic range must be allowed below zero for the export band
 						...(this.autoRange && this.isBidirectional ? { min: undefined } : {}),
+						// the base-unit ceiling is power context (1 kW below one kW); a kilogram
+						// of floor is a whole day of CO₂ and flattens its bars to a few percent,
+						// so the CO₂ axis keeps the ticks ECharts picks, as the intensity chart does
 						...(this.isBidirectional && this.axisLimit > 0 && !this.autoRange
 							? {
 									min: -this.axisLimit,
 									max: this.axisLimit,
 									interval: this.axisLimit / 2,
 								}
-							: this.useSmallUnit
+							: this.useSmallUnit && !this.co2
 								? { max: this.axisLimit, interval: this.axisLimit / 4 }
 								: {}),
 						position: "right",

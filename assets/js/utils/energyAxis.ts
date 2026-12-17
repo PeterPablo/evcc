@@ -38,3 +38,12 @@ export function energyAxisScale(peak: number): EnergyAxisScale {
   const { small, digits, limit } = axisScale(peak);
   return { unit: small ? POWER_UNIT.W : POWER_UNIT.KW, digits, limit };
 }
+
+// CO₂ takes the shared scale's unit switch but not its ceiling: below a kilogram
+// the axis keeps the ticks ECharts picks (in kg), and those land on fractional
+// grams under 3 g, where the labels need decimals to stay distinct.
+export function co2AxisScale(peak: number): AxisScale {
+  const scale = axisScale(peak);
+  if (!scale.small) return scale;
+  return { ...scale, digits: peak < 0.5 ? 2 : peak < 3 ? 1 : 0 };
+}

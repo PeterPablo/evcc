@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { POWER_UNIT } from "../mixins/formatter";
-import { axisScale, energyAxisScale, niceCeil } from "./energyAxis";
+import { axisScale, co2AxisScale, energyAxisScale, niceCeil } from "./energyAxis";
 
 describe("niceCeil", () => {
   test("rounds up to nice numbers", () => {
@@ -37,5 +37,21 @@ describe("energyAxisScale", () => {
   test("larger peaks use kW without decimals", () => {
     expect(energyAxisScale(3500)).toEqual({ unit: POWER_UNIT.KW, digits: 0, limit: 4000 });
     expect(energyAxisScale(15500)).toEqual({ unit: POWER_UNIT.KW, digits: 0, limit: 20000 });
+  });
+});
+
+describe("co2AxisScale", () => {
+  test("grams need no decimals above 3 g", () => {
+    expect(co2AxisScale(25.5)).toEqual({ small: true, digits: 0, limit: 1000 });
+  });
+
+  test("fractional gram ticks get decimals", () => {
+    expect(co2AxisScale(2)).toEqual({ small: true, digits: 1, limit: 1000 });
+    expect(co2AxisScale(0.2)).toEqual({ small: true, digits: 2, limit: 1000 });
+  });
+
+  test("a kilogram and above keeps the kilo unit and the shared decimals", () => {
+    expect(co2AxisScale(1500)).toEqual({ small: false, digits: 1, limit: 2000 });
+    expect(co2AxisScale(30000)).toEqual({ small: false, digits: 0, limit: 30000 });
   });
 });
