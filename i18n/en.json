@@ -2139,7 +2139,8 @@
       "price": "Cost",
       "solar": "Energy"
     },
-    "vehicle": "Vehicle"
+    "vehicle": "Vehicle",
+    "showHeatingSessions": "Also show heating devices"
   },
   "settings": {
     "dateFormat": {

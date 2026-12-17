@@ -186,6 +186,11 @@ export default defineComponent({
 		sessions: { type: Array as PropType<Session[]>, default: () => [] },
 		loadpointFilter: { type: String, default: "" },
 		vehicleFilter: { type: String, default: "" },
+		// integrated devices (heating, A/C) run the whole day, so their mean power is energy per 24 h
+		heatingLoadpoints: {
+			type: Object as PropType<Set<string>>,
+			default: () => new Set<string>(),
+		},
 		currency: { type: String as PropType<CURRENCY> },
 	},
 	emits: ["show-session"],
@@ -279,10 +284,8 @@ export default defineComponent({
 					unit: "kW",
 					total: this.avgPower,
 					value: (session) => {
-						if (session.chargedEnergy && session.chargeDuration) {
-							return session.chargedEnergy / this.nsToHours(session.chargeDuration);
-						}
-						return null;
+						const hours = this.meanPowerHours(session);
+						return hours ? session.chargedEnergy / hours : null;
 					},
 					format: (value) =>
 						value ? this.fmtW(value * 1e3, POWER_UNIT.KW, false, 1) : undefined,
@@ -380,11 +383,11 @@ export default defineComponent({
 		},
 		avgPower() {
 			const { energy, hours } = this.filteredSessions
-				.filter((s) => s.chargedEnergy && s.chargeDuration)
+				.filter((s) => s.chargedEnergy && this.meanPowerHours(s))
 				.reduce(
 					(total, s) => {
 						total.energy += s.chargedEnergy;
-						total.hours += this.nsToHours(s.chargeDuration);
+						total.hours += this.meanPowerHours(s) as number;
 						return total;
 					},
 					{ energy: 0, hours: 0 }
@@ -443,6 +446,12 @@ export default defineComponent({
 		},
 	},
 	methods: {
+		// the interval a session's mean power is taken over: a device that runs all day is divided by
+		// 24 h, because its charge duration only covers the time evcc was controlling it (smart, boost)
+		meanPowerHours(session: Session): number | null {
+			if (this.heatingLoadpoints.has(session.loadpoint)) return 24;
+			return session.chargeDuration ? this.nsToHours(session.chargeDuration) : null;
+		},
 		nsToHours(ns: number) {
 			return ns / 1e9 / 3600;
 		},
