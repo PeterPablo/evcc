@@ -1256,6 +1256,7 @@
       "discharge": "Entladung",
       "discharged": "Entladen"
     },
+    "co2ByDevice": "CO₂ nach Gerät",
     "consumers": {
       "chart": {
         "bars": "Balken",
@@ -1346,6 +1347,7 @@
       "soc": "Ladestand",
       "temperature": "Temperatur"
     },
+    "solarByMonth": "Solaranteil je Monat",
     "sources": {
       "battery": "Batterie",
       "cost": "Kosten",

@@ -1433,6 +1433,7 @@
       "discharge": "Discharge",
       "discharged": "Discharged"
     },
+    "co2ByDevice": "CO₂ by device",
     "consumers": {
       "chart": {
         "bars": "Bars",
@@ -1523,6 +1524,7 @@
       "soc": "Charge",
       "temperature": "Temperature"
     },
+    "solarByMonth": "Solar share by month",
     "sources": {
       "battery": "Battery",
       "cost": "Cost",

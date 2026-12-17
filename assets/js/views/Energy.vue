@@ -395,6 +395,33 @@
 							@sources-change="refreshSources"
 						/>
 					</Card>
+					<Card
+						v-if="co2Devices > 1"
+						:title="$t('energy.co2ByDevice')"
+						edge-to-edge
+						class="box-pull-out mb-4"
+						:label="$t('energy.co2ByDevice')"
+						data-anchor="co2-by-device"
+					>
+						<CostGroupedChart
+							:sessions="co2Sessions"
+							:group-by="GROUPS.LOADPOINT"
+							:color-mappings="sessionColors"
+							:device-colors="deviceColors"
+							:currency="currency"
+							:cost-type="TYPES.CO2"
+						/>
+					</Card>
+					<Card
+						v-if="yearSessions.length"
+						:title="$t('energy.solarByMonth')"
+						edge-to-edge
+						class="box-pull-out mb-4"
+						:label="$t('energy.solarByMonth')"
+						data-anchor="solar-by-month"
+					>
+						<SolarYearChart :period="PERIODS.YEAR" :sessions="yearSessions" />
+					</Card>
 					<MetersCard
 						v-if="meters.length"
 						:meters="meters"
@@ -438,7 +465,9 @@ import PeriodHeader from "../components/Sessions/PeriodHeader.vue";
 import FlowChart from "../components/Energy/FlowChart.vue";
 import GroupChart, { stepAlpha } from "../components/Energy/GroupChart.vue";
 import LegendList from "../components/Sessions/LegendList.vue";
-import type { Legend } from "../components/Sessions/types";
+import CostGroupedChart from "../components/Sessions/CostGroupedChart.vue";
+import SolarYearChart from "../components/Sessions/SolarYearChart.vue";
+import type { Legend, Session } from "../components/Sessions/types";
 import IconSelectGroup from "../components/Helper/IconSelectGroup.vue";
 import IconSelectItem from "../components/Helper/IconSelectItem.vue";
 import BarChartIcon from "../components/MaterialIcon/BarChart.vue";
@@ -472,7 +501,7 @@ import MetersCard from "../components/Energy/MetersCard.vue";
 import SourcesModal from "../components/Energy/SourcesModal.vue";
 import type { HistorySeries, HistorySlot } from "../components/Energy/GroupChart.vue";
 import colors, { batteryColor, darken, deviceColorMap, resolveColors } from "../colors";
-import { PERIODS } from "../components/Sessions/types";
+import { GROUPS, PERIODS, TYPES } from "../components/Sessions/types";
 import {
 	ENTITY_CHART,
 	GROUP_CHART,
@@ -577,6 +606,8 @@ export default defineComponent({
 		EntityChartToggle,
 		MetersCard,
 		SourcesModal,
+		CostGroupedChart,
+		SolarYearChart,
 	},
 	mixins: [formatter],
 	props: {
@@ -598,8 +629,13 @@ export default defineComponent({
 			colors,
 			OVERVIEW_VIEW,
 			GROUP_CHART,
+			GROUPS,
+			PERIODS,
+			TYPES,
 			OVERVIEW_HEIGHT,
 			loading: false,
+			// the charging sessions of the shown year, behind the CO2 and solar share charts
+			sessions: [] as Session[],
 			// the period on screen, follows the route once its data is in: content of the
 			// previous period keeps its own axes until then
 			shown: resolveSpan(this.period, this.year, this.month, this.day),
@@ -733,6 +769,44 @@ export default defineComponent({
 		},
 		deviceColors(): DeviceColors {
 			return deviceColorMap(store.state.deviceColors);
+		},
+		// the sessions of the shown span: they carry co2PerKWh and chargedEnergy, and our
+		// heating day rows are sessions too, so a device breakdown includes the heating
+		periodSessions(): Session[] {
+			const from = this.from.getTime();
+			const to = this.to.getTime();
+			return this.sessions.filter((s) => {
+				const created = new Date(s.created).getTime();
+				return created >= from && created < to;
+			});
+		},
+		// only rows with a CO2 figure, a device without one must not claim a zero share
+		co2Sessions(): Session[] {
+			return this.periodSessions.filter(
+				(s) => s.co2PerKWh != null && (s.chargedEnergy || 0) > 0
+			);
+		},
+		// the doughnut needs at least two devices, a single one has no share to compare
+		co2Devices(): number {
+			return new Set(this.co2Sessions.map((s) => s.loadpoint)).size;
+		},
+		// the calendar year of the shown span, the solar radar compares the months of it
+		yearSessions(): Session[] {
+			const year = this.from.getFullYear();
+			const from = fromParts(year, 0, 1).getTime();
+			const to = fromParts(year + 1, 0, 1).getTime();
+			return this.sessions
+				.filter((s) => {
+					const created = new Date(s.created).getTime();
+					return created >= from && created < to;
+				})
+				.sort((a, b) => new Date(a.created).getTime() - new Date(b.created).getTime());
+		},
+		sessionColors(): Record<string, Record<string, string>> {
+			const titles = [
+				...new Set(this.sessions.map((s) => s.loadpoint).filter((l) => !!l)),
+			].sort();
+			return { loadpoint: resolveColors(titles, this.deviceColors) };
 		},
 		entityTotals(): Record<string, ConsumerEnergy[]> {
 			const out: Record<string, ConsumerEnergy[]> = {};
@@ -1658,10 +1732,11 @@ export default defineComponent({
 			const requestKey = this.fetchKey;
 			const span = this.requested;
 			try {
-				const [flow, energy, tariffs] = await Promise.all([
+				const [flow, energy, tariffs, sessions] = await Promise.all([
 					this.fetchFlow(span.from, span.to, span.period),
 					this.fetchEnergy(span.from, span.to, span.period),
 					this.fetchTariffs(span.from, span.to, span.period),
+					api.get("sessions", { params: { year: span.year } }),
 				]);
 				// a newer request superseded this one
 				if (requestKey !== this.fetchKey) return;
@@ -1669,6 +1744,7 @@ export default defineComponent({
 				this.flow = flow.data || null;
 				this.series = energy.data || [];
 				this.tariffs = tariffs.data || [];
+				this.sessions = sessions.data || [];
 				if (this.focusedPv !== null && this.focusedPv >= this.pvSeries.length)
 					this.focusedPv = null;
 				this.prefetchAdjacent();
@@ -1680,6 +1756,7 @@ export default defineComponent({
 					this.flow = null;
 					this.series = [];
 					this.tariffs = [];
+					this.sessions = [];
 				}
 			} finally {
 				if (requestKey === this.fetchKey) {
