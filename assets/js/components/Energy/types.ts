@@ -107,6 +107,12 @@ export enum ENTITY_CHART {
   PATTERN = "pattern",
 }
 
+// what an entity card charts: its energy or the CO₂ that energy caused
+export enum METRICS {
+  ENERGY = "energy",
+  CO2 = "co2",
+}
+
 // several entities with a color each: over time, or their shares of the period
 export enum GROUP_CHART {
   BARS = "bars",

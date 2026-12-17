@@ -298,6 +298,9 @@
 						:flows="flow?.entities"
 						:flow-sources="flowSources"
 						:daily="loadpointDaily"
+						:co2="loadpointCo2"
+						:co2-daily="loadpointCo2Daily"
+						:metric="entityMetric"
 						:period="effectivePeriod"
 						:from="from"
 						:to="to"
@@ -306,6 +309,7 @@
 						:group-chart="groupChart"
 						@update:chart="setEntityChart"
 						@update:group-chart="setGroupChart"
+						@update:metric="setEntityMetric"
 						@drill="drillDown"
 						@sources="showSources"
 						@sources-change="refreshSources"
@@ -536,11 +540,13 @@ import { GROUPS, PERIODS, TYPES } from "../components/Sessions/types";
 import {
 	ENTITY_CHART,
 	GROUP_CHART,
+	METRICS,
 	OVERVIEW_VIEW,
 	type ConsumerEnergy,
 	type TreemapTile,
 	type Flow,
 	type ChartFlow,
+	type FlowBucket,
 	type FlowResult,
 	type FlowSource,
 	type StatItem,
@@ -659,6 +665,9 @@ export default defineComponent({
 			series: [] as HistorySeries[],
 			// daily buckets for the calendar, only fetched for year and total
 			dailySeries: [] as HistorySeries[],
+			// finer flow buckets and their CO₂ intensities, for the CO₂ pattern chart
+			dailyFlow: [] as FlowBucket[],
+			dailyTariffs: [] as TariffSlot[],
 			settings,
 			colors,
 			OVERVIEW_VIEW,
@@ -1356,6 +1365,21 @@ export default defineComponent({
 		loadpointDaily(): HistorySeries[] {
 			return this.patternSeries("loadpoint");
 		},
+		// the metric the loadpoint cards chart: their energy or the CO₂ it caused
+		entityMetric(): METRICS {
+			return settings.energyMetric === METRICS.CO2 ? METRICS.CO2 : METRICS.ENERGY;
+		},
+		// CO₂ of every loadpoint per bucket of the period
+		loadpointCo2(): HistorySeries[] {
+			return this.co2Series(this.flow?.buckets || [], this.tariffs, this.loadpoints);
+		},
+		// the same in the pattern's finer buckets: the day already has them, a month
+		// needs hours and a year days, fetched by fetchCo2Daily
+		loadpointCo2Daily(): HistorySeries[] {
+			if (this.effectivePeriod === PERIODS.DAY) return this.loadpointCo2;
+			const meters = this.dailySeries.filter((s) => s.group === "loadpoint");
+			return this.co2Series(this.dailyFlow, this.dailyTariffs, meters);
+		},
 		batteryDaily(): HistorySeries[] {
 			return this.patternSeries("battery");
 		},
@@ -1720,6 +1744,15 @@ export default defineComponent({
 			);
 			return pattern ? `${this.shownKey}|${titles.join(",")}` : "";
 		},
+		// the same for the CO₂ pattern: a month needs hours, a year days. The day view
+		// already has its 15 minute buckets
+		co2DailyKey(): string {
+			const pattern =
+				this.entityChart === ENTITY_CHART.PATTERN &&
+				this.effectivePeriod !== PERIODS.DAY &&
+				this.entityMetric === METRICS.CO2;
+			return pattern && this.loadpoints.length ? this.shownKey : "";
+		},
 		// csv of the period's series, same query as the charts
 		downloadHref(): string {
 			const params = new URLSearchParams({
@@ -1789,6 +1822,9 @@ export default defineComponent({
 		dailyKey() {
 			this.fetchDaily();
 		},
+		co2DailyKey() {
+			this.fetchCo2Daily();
+		},
 		offline(offline) {
 			if (!offline) this.fetchData();
 		},
@@ -1799,6 +1835,7 @@ export default defineComponent({
 	mounted() {
 		this.fetchData();
 		this.fetchDaily();
+		this.fetchCo2Daily();
 		// holdScroll keeps the position, the browser's own anchoring works against it
 		document.documentElement.style.overflowAnchor = "none";
 	},
@@ -1993,6 +2030,66 @@ export default defineComponent({
 		setEntityChart(chart: ENTITY_CHART) {
 			settings.energyEntityChart = chart;
 		},
+		setEntityMetric(metric: string) {
+			settings.energyMetric = metric;
+		},
+		// CO₂ per loadpoint per bucket: the part of its energy that came neither from
+		// its own PV nor from stored PV, valued at the grid intensity of the bucket.
+		// The flows hold that share, the meter the amount of it, as in the source
+		// breakdown: energy a slot's sources cannot cover keeps its share instead of
+		// vanishing. Buckets without an intensity are left out, CO₂ is unknown there.
+		co2Series(
+			buckets: FlowBucket[],
+			tariffs: TariffSlot[],
+			meters: HistorySeries[]
+		): HistorySeries[] {
+			const intensity = new Map<number, number>();
+			for (const slot of tariffs) {
+				if (slot.co2 != null)
+					intensity.set(new Date(slot.start).getTime(), slot.co2 as number);
+			}
+			const metered = new Map<string, Map<number, number>>();
+			for (const s of meters) {
+				metered.set(
+					s.title,
+					new Map(s.data.map((slot) => [new Date(slot.start).getTime(), slot.energy]))
+				);
+			}
+			const byTitle = new Map<string, HistorySeries>();
+			buckets.forEach((bucket, index) => {
+				const start = new Date(bucket.start).getTime();
+				const co2 = intensity.get(start);
+				if (co2 === undefined) return;
+				const end = buckets[index + 1]?.start || this.to.toISOString();
+				for (const entity of bucket.entities || []) {
+					if (entity.group !== "loadpoint") continue;
+					const attributed = entity.flows.reduce((acc, flow) => acc + flow.energy, 0);
+					const fossil = entity.flows.reduce(
+						(acc, flow) => acc + flow.energy - (flow.pvEnergy || 0),
+						0
+					);
+					if (attributed <= 0 || fossil <= 0) continue;
+					const kwh = metered.get(entity.title)?.get(start) ?? attributed;
+					let series = byTitle.get(entity.title);
+					if (!series) {
+						series = {
+							title: entity.title,
+							group: entity.group,
+							isTemp: this.loadpoints.find((lp) => lp.title === entity.title)?.isTemp,
+							data: [],
+						};
+						byTitle.set(entity.title, series);
+					}
+					series.data.push({
+						start: bucket.start,
+						end,
+						energy: (((kwh * fossil) / attributed) * co2) / 1000, // kg
+						returnEnergy: 0,
+					});
+				}
+			});
+			return [...byTitle.values()];
+		},
 		// one group's finer buckets as a single series, null unless the pattern shows them
 		dailySum(group: string, title?: string): HistorySeries | null {
 			if (this.isDay || this.entityChart !== ENTITY_CHART.PATTERN) return null;
@@ -2033,6 +2130,32 @@ export default defineComponent({
 				this.dailySeries = res.flatMap((r) => r.data || []);
 			} catch (e) {
 				console.error("Failed to load daily energy", e);
+			}
+		},
+		// the CO₂ pattern needs the entities' grid-fed energy per fine bucket and the
+		// intensity of that bucket: hours for a month, days for a year
+		async fetchCo2Daily() {
+			if (!this.co2DailyKey) {
+				this.dailyFlow = [];
+				this.dailyTariffs = [];
+				return;
+			}
+			const requestKey = this.co2DailyKey;
+			const params = {
+				from: this.from.toISOString(),
+				to: this.to.toISOString(),
+				aggregate: this.effectivePeriod === PERIODS.MONTH ? "hour" : "day",
+			};
+			try {
+				const [flow, tariffs] = await Promise.all([
+					api.get("history/flow", { params }),
+					api.get("history/tariffs", { params }),
+				]);
+				if (requestKey !== this.co2DailyKey) return;
+				this.dailyFlow = flow?.data?.buckets || [];
+				this.dailyTariffs = tariffs?.data || [];
+			} catch (e) {
+				console.error("Failed to load the daily CO₂", e);
 			}
 		},
 		// Switching the period changes the page in several steps: controls and cards

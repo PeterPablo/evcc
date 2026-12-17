@@ -207,6 +207,15 @@ export default defineComponent({
         maximumFractionDigits: 0,
       }).format(value);
     },
+    // CO₂ in the unit a chart scale picked, so its ticks and rows share one: below a
+    // kilogram the base unit, above it the kilo unit
+    fmtGramsScaled(gramms: number, small: boolean, digits = 0, withUnit = true) {
+      return this.fmtNumber(
+        small ? gramms : gramms / 1000,
+        digits,
+        withUnit ? (small ? "gram" : "kilogram") : undefined
+      );
+    },
     fmtCo2Short(gramms = 0) {
       return `${this.fmtNumber(gramms, 0)}\u00a0g`;
     },

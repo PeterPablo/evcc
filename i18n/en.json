@@ -1436,7 +1436,8 @@
     "co2": {
       "average": "Average",
       "title": "CO₂ intensity",
-      "unit": "g/kWh"
+      "unit": "g/kWh",
+      "deviceTooltip": "Energy without own PV, valued at the grid CO₂ intensity of the period."
     },
     "co2ByDevice": "CO₂ by device",
     "consumers": {

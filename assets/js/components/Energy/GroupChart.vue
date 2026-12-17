@@ -36,9 +36,14 @@ import formatter, { POWER_UNIT } from "@/mixins/formatter";
 import echartsChart from "@/mixins/echartsChart";
 import { PERIODS } from "../Sessions/types";
 import { energyLabel, hasColorPicker, isBidirectional } from "./groups";
-import type { PriceBand, PriceOverlay } from "./types";
+import { METRICS, type PriceBand, type PriceOverlay } from "./types";
 import { CURRENCY } from "@/types/evcc";
-import { energyAxisScale, type EnergyAxisScale } from "@/utils/energyAxis";
+import {
+	axisScale,
+	energyAxisScale,
+	type AxisScale,
+	type EnergyAxisScale,
+} from "@/utils/energyAxis";
 import {
 	bucketIndex,
 	bucketLabeller,
@@ -121,6 +126,8 @@ export default defineComponent({
 		singleValue: Boolean,
 		// stack entities regardless of group
 		stacked: Boolean,
+		// what the bars hold: the entities' energy or the CO₂ it caused (kg per bucket)
+		metric: { type: String as PropType<METRICS>, default: METRICS.ENERGY },
 		// bidirectional data with an automatic range instead of a symmetric one
 		autoRange: Boolean,
 		height: { type: Number, default: 180 },
@@ -166,9 +173,15 @@ export default defineComponent({
 		};
 	},
 	computed: {
+		// the bars hold CO₂ instead of energy: no rate over the slot, no direction
+		co2(): boolean {
+			return this.metric === METRICS.CO2;
+		},
 		// In day view a slot is 15 minutes of energy (kWh). Display as
 		// average power (kW): 15 min slot ⇒ kW = kWh × 4.
 		valueFactor(): number {
+			// CO₂ is an amount per slot, not a rate
+			if (this.co2) return 1;
 			return this.period === PERIODS.DAY ? 4 : 1;
 		},
 		stackEntities(): boolean {
@@ -219,13 +232,19 @@ export default defineComponent({
 		axisScale(): EnergyAxisScale {
 			return energyAxisScale(this.axisPeak * 1000);
 		},
+		// the CO₂ scale counts grams, the way the energy scale counts watt hours
+		co2Scale(): AxisScale {
+			return axisScale(this.axisPeak * 1000);
+		},
 		useSmallUnit(): boolean {
+			if (this.co2) return this.co2Scale.small;
 			return this.axisScale.unit === POWER_UNIT.W;
 		},
 		axisLimit(): number {
-			return this.axisScale.limit / 1000;
+			return (this.co2 ? this.co2Scale.limit : this.axisScale.limit) / 1000;
 		},
-		unit(): "W" | "Wh" | "kW" | "kWh" {
+		unit(): string {
+			if (this.co2) return this.useSmallUnit ? "g" : "kg";
 			if (this.period === PERIODS.DAY) return this.useSmallUnit ? "W" : "kW";
 			return this.useSmallUnit ? "Wh" : "kWh";
 		},
@@ -760,6 +779,7 @@ export default defineComponent({
 		},
 		// tooltip column headers: the group's energy, per direction when it has two
 		energyHeaders(): string[] {
+			if (this.co2) return [this.$t("sessions.type.co2")];
 			const label = (direction: "energy" | "returnEnergy") =>
 				energyLabel((key) => this.$t(key), this.group, this.series[0]?.isTemp, direction);
 			return this.isBidirectional && !this.singleValue
@@ -873,7 +893,7 @@ export default defineComponent({
 						const twoCols = this.isBidirectional && !this.singleValue;
 						// bar values are average power in the day view, the tooltip shows energy
 						const factor = this.valueFactor;
-						const withPower = this.period === PERIODS.DAY && !twoCols;
+						const withPower = this.period === PERIODS.DAY && !twoCols && !this.co2;
 						const rowValues = indices.map((i) => {
 							const t = totals.get(i) ?? { energy: 0, returnEnergy: 0 };
 							// a single value covers both sides, a sink can draw from above and below
@@ -886,10 +906,19 @@ export default defineComponent({
 						const peak = Math.max(0, ...rowValues.flat());
 						const energyUnit = this.getPowerUnit(peak);
 						const powerUnit = this.getPowerUnit(peak * factor);
-						const cells = (wh: number[]) => [
-							...wh.map((v) => this.fmtWh(v, energyUnit)),
-							...(withPower ? wh.map((v) => this.fmtW(v * factor, powerUnit)) : []),
-						];
+						// the rows hold base units: watt hours, or grams of CO₂
+						const cells = (base: number[]) => {
+							if (this.co2) {
+								const { small, digits } = this.co2Scale;
+								return base.map((v) => this.fmtGramsScaled(v, small, digits));
+							}
+							return [
+								...base.map((v) => this.fmtWh(v, energyUnit)),
+								...(withPower
+									? base.map((v) => this.fmtW(v * factor, powerUnit))
+									: []),
+							];
+						};
 
 						// the overlay line's value in this slot, e.g. the solar forecast
 						const forecast = params.find((p) => p.seriesId === "overlay")?.value;
@@ -1029,6 +1058,15 @@ export default defineComponent({
 							color: colors.muted || "",
 							hideOverlap: true,
 							formatter: (v: number): string => {
+								if (this.co2) {
+									const { small, digits } = this.co2Scale;
+									return this.fmtGramsScaled(
+										Math.abs(v) * 1000,
+										small,
+										digits,
+										false
+									);
+								}
 								const { unit, digits } = this.axisScale;
 								// longer periods show energy amounts, unsigned
 								return this.period === PERIODS.DAY

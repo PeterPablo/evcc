@@ -3,7 +3,7 @@
 		<div
 			v-for="tile in layout"
 			:key="tile.key"
-			v-tooltip="`${tile.name}: ${fmtKWh(tile.value)}`"
+			v-tooltip="`${tile.name}: ${fmtValue(tile.value)}`"
 			class="tile position-absolute d-flex flex-column justify-content-center align-items-center overflow-hidden text-center"
 			:class="{
 				'tile--label': tile.width >= 56 && tile.height >= 36,
@@ -24,7 +24,7 @@
 			}"
 		>
 			<span class="fw-bold text-truncate mw-100 px-1">{{ tile.name }}</span>
-			<span class="text-truncate mw-100 px-1">{{ fmtKWh(tile.value) }}</span>
+			<span class="text-truncate mw-100 px-1">{{ fmtValue(tile.value) }}</span>
 		</div>
 	</div>
 </template>
@@ -33,6 +33,7 @@
 import { defineComponent, type PropType } from "vue";
 import formatter from "@/mixins/formatter";
 import type { TreemapTile } from "./types";
+import { METRICS } from "./types";
 import { squarify, type TreemapRect } from "./treemap";
 
 // wide tiles read better than squares, phones get a taller map with squarer tiles
@@ -49,6 +50,8 @@ export default defineComponent({
 	props: {
 		tiles: { type: Array as PropType<TreemapTile[]>, default: () => [] },
 		selected: { type: String as PropType<string | null>, default: null },
+		// what the tile values hold: energy (kWh) or CO₂ (kg)
+		metric: { type: String as PropType<METRICS>, default: METRICS.ENERGY },
 	},
 	emits: ["select"],
 	data() {
@@ -97,6 +100,10 @@ export default defineComponent({
 		this.observer?.disconnect();
 	},
 	methods: {
+		// a tile's value in the charted measure
+		fmtValue(v: number): string {
+			return this.metric === METRICS.CO2 ? this.fmtGrams(v * 1000) : this.fmtKWh(v);
+		},
 		measure() {
 			const root = this.$refs["root"] as HTMLElement | undefined;
 			if (!root) return;

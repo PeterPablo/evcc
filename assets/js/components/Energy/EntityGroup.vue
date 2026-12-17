@@ -21,16 +21,17 @@
 			<EntityChartToggle :chart="shownChart" :grouped="grouped" @update:chart="setChart" />
 		</template>
 		<template #stats>
-			<StatRow :stats="stats" inline :selected="selectedStat" @select="selectDirection" />
+			<StatRow :stats="stats" inline :selected="selectedStat" @select="selectStat" />
 		</template>
 		<template #ring>
 			<SourcesButton :rows="sources" @click="showSources" />
 		</template>
-		<EntityTreemap v-if="wantsTreemap" :tiles="tiles" @select="focus" />
+		<EntityTreemap v-if="wantsTreemap" :tiles="tiles" :metric="chartMetric" @select="focus" />
 		<PatternChart
 			v-else-if="pattern"
 			:series="pattern"
 			:value-label="patternLabel"
+			:metric="chartMetric"
 			:color="leadColor"
 			:from="from"
 			:to="to"
@@ -44,6 +45,7 @@
 			:group="group"
 			:color="leadColor"
 			:series="series"
+			:metric="chartMetric"
 			:focused-entity="focusedIndex"
 			:soc-temp="shown.length === 1"
 			:upper-label="upperLabel"
@@ -86,6 +88,7 @@ import { PERIODS } from "../Sessions/types";
 import {
 	ENTITY_CHART,
 	GROUP_CHART,
+	METRICS,
 	type EntityFlows,
 	type FlowSource,
 	type StatItem,
@@ -131,6 +134,13 @@ export default defineComponent({
 		flowSources: { type: Array as PropType<FlowSource[]>, default: () => [] },
 		// finer buckets of the entities for the pattern chart
 		daily: { type: Array as PropType<HistorySeries[]>, default: () => [] },
+		// CO₂ of the entities, kg per bucket: the energy that is neither own PV nor
+		// stored PV, valued at the grid intensity of the bucket
+		co2: { type: Array as PropType<HistorySeries[]>, default: () => [] },
+		// the same in finer buckets for the pattern chart
+		co2Daily: { type: Array as PropType<HistorySeries[]>, default: () => [] },
+		// the measure the card's chart, tiles and legends show
+		metric: { type: String as PropType<METRICS>, default: METRICS.ENERGY },
 		period: { type: String as PropType<PERIODS>, required: true },
 		from: { type: Date, required: true },
 		to: { type: Date, required: true },
@@ -144,6 +154,7 @@ export default defineComponent({
 		"update:chart",
 		"update:group-chart",
 		"update:direction",
+		"update:metric",
 		"drill",
 		"sources",
 		"sources-change",
@@ -169,8 +180,37 @@ export default defineComponent({
 				? this.entities.filter((s) => s.title === this.active)
 				: this.entities;
 		},
+		// the entities' CO₂, aligned with their energy series
+		co2Series(): HistorySeries[] {
+			return this.entities.map((s) => {
+				const co2 = this.co2.find((c) => c.title === s.title);
+				return {
+					title: s.title,
+					group: s.group,
+					isTemp: s.isTemp,
+					data: co2?.data ?? [],
+				};
+			});
+		},
+		// the CO₂ series of the shown entities the period has a value for
+		shownCo2(): HistorySeries[] {
+			const titles = this.shown.map((s) => s.title);
+			return this.co2Series.filter((s) => titles.includes(s.title) && s.data.length > 0);
+		},
+		// the period carries a CO₂ intensity: the card can show the measure
+		hasCo2(): boolean {
+			return this.shownCo2.length > 0;
+		},
+		// charted only while the period has an intensity, the energy stands in otherwise
+		chartedCo2(): boolean {
+			return this.metric === METRICS.CO2 && this.hasCo2;
+		},
+		chartMetric(): METRICS {
+			return this.chartedCo2 ? METRICS.CO2 : METRICS.ENERGY;
+		},
 		series(): HistorySeries[] {
-			return this.entities.map((s, i) => ({
+			const list = this.chartedCo2 ? this.co2Series : this.entities;
+			return list.map((s, i) => ({
 				...s,
 				color: this.colors[s.title] || "",
 				paletteIndex: i,
@@ -201,7 +241,8 @@ export default defineComponent({
 			return this.only ? undefined : this.focusSeries;
 		},
 		tiles(): TreemapTile[] {
-			return this.entities.map((s) => ({
+			const list = this.chartedCo2 ? this.co2Series : this.entities;
+			return list.map((s) => ({
 				key: s.title,
 				name: s.title,
 				value: sumEnergy(s),
@@ -217,14 +258,17 @@ export default defineComponent({
 		patternLabel(): string | undefined {
 			return this.isBattery ? this.$t(`energy.battery.${this.direction}`) : undefined;
 		},
-		// a battery's pattern shows one direction, picked by its tile in the header
+		// the stat the header marks as the chosen measure, a battery picks its direction
 		selectedStat(): string | undefined {
-			return this.isBattery && this.wantsPattern ? this.direction : undefined;
+			if (this.isBattery) return this.wantsPattern ? this.direction : undefined;
+			// only a period with an intensity offers the choice
+			return this.hasCo2 ? this.metric : undefined;
 		},
 		pattern(): HistorySeries | null {
 			if (!this.wantsPattern) return null;
 			const titles = this.shown.map((s) => s.title);
-			const list = this.daily.filter((s) => titles.includes(s.title));
+			const source = this.chartedCo2 ? this.co2Daily : this.daily;
+			const list = source.filter((s) => titles.includes(s.title) && s.data.length > 0);
 			if (!list.length) return null;
 			const data = sumSeries(list);
 			const discharged = this.isBattery && this.direction === "discharged";
@@ -246,6 +290,15 @@ export default defineComponent({
 				.map((s) => this.entityCost(s))
 				.filter((c): c is number => c !== undefined);
 			return costs.length ? costs.reduce((acc, c) => acc + c, 0) : undefined;
+		},
+		// the shown entities' CO₂, and the kWh of the buckets it was valued in
+		co2Total(): { kg: number; energy: number } | null {
+			const list = this.shownCo2;
+			if (!list.length) return null;
+			return {
+				kg: list.reduce((acc, s) => acc + sumEnergy(s), 0),
+				energy: list.reduce((acc, s) => acc + this.coveredEnergy(s), 0),
+			};
 		},
 		sources(): SourceRow[] {
 			if (this.isBattery) return [];
@@ -299,22 +352,31 @@ export default defineComponent({
 					sub: this.energy
 						? `ø ${this.fmtPricePerKWh(this.cost / this.energy, this.currency)}`
 						: "",
+					// the measure is picked by the energy and the CO₂, not by the cost
+					selectable: false,
+				});
+			}
+			const co2 = this.co2Total;
+			if (co2) {
+				list.push({
+					key: "co2",
+					label: this.$t("sessions.type.co2"),
+					number: co2.kg,
+					format: (v: number) => this.fmtGrams(v * 1000),
+					sub: co2.energy ? `ø ${this.fmtCo2Medium((co2.kg * 1000) / co2.energy)}` : "",
+					tooltip: this.$t("energy.co2.deviceTooltip"),
 				});
 			}
 			return list;
 		},
 		legends(): Legend[] {
-			return this.entities.map((s) => {
-				const cost = this.entityCost(s);
-				const second = this.isBattery
-					? this.fmtKWh(sumEnergy(s, "returnEnergy"))
-					: cost === undefined
-						? undefined
-						: this.fmtMoneyWithSymbol(cost, this.currency);
+			const list = this.chartedCo2 ? this.co2Series : this.entities;
+			return list.map((s) => {
+				const values = this.chartedCo2 ? this.co2Legend(s) : this.energyLegend(s);
 				return {
 					label: s.title,
 					color: this.colors[s.title] || "",
-					value: second ? [this.fmtKWh(sumEnergy(s)), second] : this.fmtKWh(sumEnergy(s)),
+					value: values.length > 1 ? values : values[0],
 					// batteries keep their palette color
 					id: this.isBattery ? undefined : s.title,
 					focusable: true,
@@ -339,8 +401,42 @@ export default defineComponent({
 			const price = sinkPrice(entityFlows(this.flows, "loadpoint", s.title), "loadpoint");
 			return price === undefined ? undefined : sumEnergy(s) * price;
 		},
-		selectDirection(key: string) {
-			this.$emit("update:direction", key);
+		// the entity's kWh in the buckets that carry a CO₂ intensity
+		coveredEnergy(co2: HistorySeries): number {
+			const energy = this.entities.find((s) => s.title === co2.title);
+			if (!energy) return 0;
+			const byStart = new Map(
+				energy.data.map((slot) => [new Date(slot.start).getTime(), slot.energy])
+			);
+			return co2.data.reduce(
+				(acc, slot) => acc + (byStart.get(new Date(slot.start).getTime()) ?? 0),
+				0
+			);
+		},
+		// a legend's values: the energy and what it cost, or the CO₂ and its intensity
+		energyLegend(s: HistorySeries): string[] {
+			const cost = this.entityCost(s);
+			const second = this.isBattery
+				? this.fmtKWh(sumEnergy(s, "returnEnergy"))
+				: cost === undefined
+					? undefined
+					: this.fmtMoneyWithSymbol(cost, this.currency);
+			return second ? [this.fmtKWh(sumEnergy(s)), second] : [this.fmtKWh(sumEnergy(s))];
+		},
+		co2Legend(s: HistorySeries): string[] {
+			const kg = sumEnergy(s);
+			const energy = this.coveredEnergy(s);
+			const values = [this.fmtGrams(kg * 1000)];
+			if (energy) values.push(`ø ${this.fmtCo2Medium((kg * 1000) / energy)}`);
+			return values;
+		},
+		// the header's stats pick the measure, a battery's pattern its direction
+		selectStat(key: string) {
+			if (this.isBattery) {
+				this.$emit("update:direction", key);
+				return;
+			}
+			if (key === METRICS.ENERGY || key === METRICS.CO2) this.$emit("update:metric", key);
 		},
 		setChart(chart: ENTITY_CHART | GROUP_CHART) {
 			this.$emit(this.grouped ? "update:group-chart" : "update:chart", chart);

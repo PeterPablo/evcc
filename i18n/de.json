@@ -1259,7 +1259,8 @@
     "co2": {
       "average": "Durchschnitt",
       "title": "CO₂-Intensität",
-      "unit": "g/kWh"
+      "unit": "g/kWh",
+      "deviceTooltip": "Energie ohne eigenen PV-Strom, bewertet mit der Netz-CO₂-Intensität des Zeitraums."
     },
     "co2ByDevice": "CO₂ nach Gerät",
     "consumers": {

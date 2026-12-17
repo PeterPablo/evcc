@@ -169,8 +169,10 @@ test.describe("page", () => {
 
     // savings 1.50 - 0.91
     await expect(page.getByTestId("energy-stat-savings")).toContainText("0.59 €");
-    // co2 saved 2 kg - 0.8 kg
-    await expect(page.getByTestId("energy-stat-co2")).toContainText("1 kg");
+    // co2 saved 2 kg - 0.8 kg, the loadpoint card has a co2 stat of its own
+    await expect(
+      page.getByRole("region", { name: "Summary" }).getByTestId("energy-stat-co2")
+    ).toContainText("1 kg");
   });
 
   // the overview grid must cover every series, not only the slots of the
