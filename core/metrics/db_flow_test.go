@@ -480,6 +480,42 @@ func TestQueryFlowBuckets(t *testing.T) {
 				"grid>home": 5, "grid>battery": 9,
 			},
 		}, bucketFlows(t, at(1, 0), at(31, 0), "month"), "months of the year")
+
+		// every bucket says what reached each entity: the loadpoint its solar charge
+		// on the 1st, the house its mix on the 2nd
+		buckets, err := QueryFlowBuckets(at(1, 0), at(31, 0), "day")
+		require.NoError(t, err)
+		require.Len(t, buckets, 2)
+
+		loadpoints := func(b FlowBucket) []EntityFlows {
+			var out []EntityFlows
+			for _, e := range b.Entities {
+				if e.Group == Loadpoint {
+					out = append(out, e)
+				}
+			}
+			return out
+		}
+		require.Len(t, loadpoints(buckets[0]), 1)
+		assert.Equal(t, "loadpoint", loadpoints(buckets[0])[0].Title, "an unnamed entity keeps its name")
+		assert.Equal(t, []Flow{{From: "pv", To: "loadpoint", Energy: 2, PvEnergy: 2}}, loadpoints(buckets[0])[0].Flows)
+		assert.Empty(t, loadpoints(buckets[1]), "no loadpoint energy on the 2nd")
+
+		var others *EntityFlows
+		for i := range buckets[1].Entities {
+			if buckets[1].Entities[i].Virtual {
+				others = &buckets[1].Entities[i]
+			}
+		}
+		require.NotNil(t, others)
+		assert.Equal(t, Consumer, others.Group)
+		var othersEnergy, othersPv float64
+		for _, f := range others.Flows {
+			othersEnergy += f.Energy
+			othersPv += f.PvEnergy
+		}
+		assert.InDelta(t, 6, othersEnergy, 0.001, "home minus the tracked consumers")
+		assert.InDelta(t, 1, othersPv, 0.001, "the sun of the 2nd")
 	}
 
 	t.Run("from slots", check)

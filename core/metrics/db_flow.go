@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,9 +56,11 @@ type FlowCo2 struct {
 }
 
 // FlowBucket is the source to sink energy attribution of one bucket of a period
+// and what reached each consumer and loadpoint in it
 type FlowBucket struct {
-	Start time.Time `json:"start"`
-	Flows []Flow    `json:"flows"`
+	Start    time.Time     `json:"start"`
+	Flows    []Flow        `json:"flows"`
+	Entities []EntityFlows `json:"entities,omitempty"`
 }
 
 // FlowResult is the source to sink energy attribution of a period.
@@ -246,12 +249,17 @@ type flowEntity struct {
 
 // share gives the entity its energy in the sink's source split of the slot.
 // Dividing by the metered sink leaves out the part its sources cannot cover.
-func (e *flowEntity) share(s flowSlot, energy float64, sink [3]float64, metered float64) {
+// each, when set, receives the entity's part of every source of the slot.
+func (e *flowEntity) share(s flowSlot, energy float64, sink [3]float64, metered float64, each func(id, source int, energy, pv float64)) {
 	if energy <= 0 || metered <= 0 {
 		return
 	}
 	for i, from := range flowSources {
-		e.Flows[i].add(s, from, energy*sink[i]/metered)
+		x := energy * sink[i] / metered
+		e.Flows[i].add(s, from, x)
+		if each != nil && x > 0 {
+			each(e.Id, i, x, s.pv(from, x))
+		}
 	}
 }
 
@@ -463,12 +471,12 @@ var (
 // accumulate attributes the energy of [from,to) from sources to sinks per
 // 15min slot, starting with the given battery stock.
 func accumulate(from, to time.Time, stock batStock) (*flowAcc, error) {
-	return accumulateSlots(from, to, stock, nil)
+	return accumulateSlots(from, to, stock, nil, nil)
 }
 
 // accumulateSlots is accumulate, also reporting every flow of a slot by its
-// flowSources and flowSinks index
-func accumulateSlots(from, to time.Time, stock batStock, each func(ts int64, source, sink int, energy float64)) (*flowAcc, error) {
+// flowSources and flowSinks index, and every entity's part of it
+func accumulateSlots(from, to time.Time, stock batStock, each func(ts int64, source, sink int, energy float64), eachEntity func(ts int64, id, source int, energy, pv float64)) (*flowAcc, error) {
 	// consumers and loadpoints are priced individually
 	var ents []entity
 	if err := db.Instance.Select(`id, "group"`).Where(`"group" IN ?`, []string{Consumer, Loadpoint}).Find(&ents).Error; err != nil {
@@ -542,15 +550,22 @@ func accumulateSlots(from, to time.Time, stock batStock, each func(ts int64, sou
 		})
 
 		var tracked float64
+		var entityEach func(id, source int, energy, pv float64)
+		if eachEntity != nil {
+			ts := s.Ts
+			entityEach = func(id, source int, energy, pv float64) {
+				eachEntity(ts, id, source, energy, pv)
+			}
+		}
 		for _, se := range slotEntities {
 			if se.Group == Loadpoint {
-				se.share(s, se.energy, lpSink, s.Loadpoint)
+				se.share(s, se.energy, lpSink, s.Loadpoint, entityEach)
 			} else {
-				se.share(s, se.energy, homeSink, s.Home)
+				se.share(s, se.energy, homeSink, s.Home, entityEach)
 				tracked += se.energy
 			}
 		}
-		acc.Others.share(s, max(0, s.Home-tracked), homeSink, s.Home)
+		acc.Others.share(s, max(0, s.Home-tracked), homeSink, s.Home, entityEach)
 
 		if s.Grid != nil {
 			acc.Cost.Import += s.GridIn * *s.Grid
@@ -656,7 +671,8 @@ func QueryFlow(from, to time.Time) (FlowResult, error) {
 }
 
 // QueryFlowBuckets attributes the energy of [from,to) per bucket of the
-// aggregate. Days and months read the rolled up days, shorter buckets the slots.
+// aggregate, with what reached each consumer and loadpoint in that bucket.
+// Days and months read the rolled up days, shorter buckets the slots.
 // Buckets without a flow are left out. Zero bounds are open ended.
 func QueryFlowBuckets(from, to time.Time, aggregate string) ([]FlowBucket, error) {
 	bucketStart, ok := aggregateStarts[aggregate]
@@ -669,13 +685,40 @@ func QueryFlowBuckets(from, to time.Time, aggregate string) ([]FlowBucket, error
 		return nil, err
 	}
 
+	// the per slot attribution knows entity ids only
+	var ents []entity
+	if err := db.Instance.Select(`id, "group", COALESCE(NULLIF(title,''), name) AS title`).
+		Where(`"group" IN ?`, []string{Consumer, Loadpoint}).Find(&ents).Error; err != nil {
+		return nil, err
+	}
+	named := make(map[int]entity, len(ents))
+	for _, e := range ents {
+		named[e.Id] = e
+	}
+
 	sums := make(map[int64]*[3][4]float64)
+	entitySums := make(map[int64]map[int]*[3]flowSum)
 	add := func(ts int64, source, sink int, energy float64) {
 		start := bucketStart(time.Unix(ts, 0)).Unix()
 		if sums[start] == nil {
 			sums[start] = new([3][4]float64)
 		}
 		sums[start][source][sink] += energy
+	}
+	addEntity := func(ts int64, id, source int, energy, pv float64) {
+		start := bucketStart(time.Unix(ts, 0)).Unix()
+		m := entitySums[start]
+		if m == nil {
+			m = make(map[int]*[3]flowSum)
+			entitySums[start] = m
+		}
+		f := m[id]
+		if f == nil {
+			f = new([3]flowSum)
+			m[id] = f
+		}
+		f[source].Energy += energy
+		f[source].Pv += pv
 	}
 
 	if aggregate == "day" || aggregate == "month" {
@@ -689,8 +732,16 @@ func QueryFlowBuckets(from, to time.Time, aggregate string) ([]FlowBucket, error
 					add(b[0], i, j, f.Energy)
 				}
 			}
+			for id, e := range acc.Entities {
+				for i := range e.Flows {
+					addEntity(b[0], id, i, e.Flows[i].Energy, e.Flows[i].Pv)
+				}
+			}
+			for i := range acc.Others.Flows {
+				addEntity(b[0], 0, i, acc.Others.Flows[i].Energy, acc.Others.Flows[i].Pv)
+			}
 		}
-	} else if _, err := accumulateSlots(from, to, batStock{}, add); err != nil {
+	} else if _, err := accumulateSlots(from, to, batStock{}, add, addEntity); err != nil {
 		return nil, err
 	}
 
@@ -705,8 +756,46 @@ func QueryFlowBuckets(from, to time.Time, aggregate string) ([]FlowBucket, error
 			}
 		}
 		if len(flows) > 0 {
-			res = append(res, FlowBucket{Start: time.Unix(start, 0), Flows: flows})
+			res = append(res, FlowBucket{Start: time.Unix(start, 0), Flows: flows, Entities: bucketEntities(entitySums[start], named)})
 		}
 	}
 	return res, nil
+}
+
+// bucketEntities names the per bucket attribution: the flows of every entity that
+// had energy in the bucket, in the shape of the period's entities
+func bucketEntities(sums map[int]*[3]flowSum, named map[int]entity) []EntityFlows {
+	list := make([]EntityFlows, 0, len(sums))
+	for _, id := range slices.Sorted(maps.Keys(sums)) {
+		ef := EntityFlows{}
+		if id == 0 {
+			ef.Group, ef.Virtual = Consumer, true
+		} else {
+			e, ok := named[id]
+			if !ok {
+				continue
+			}
+			ef.Group, ef.Title = e.Group, e.Title
+		}
+		sink := Home
+		if ef.Group == Loadpoint {
+			sink = Loadpoint
+		}
+		for i, from := range flowSources {
+			f := sums[id][i]
+			if energy := roundEnergy(f.Energy); energy > 0 {
+				ef.Flows = append(ef.Flows, Flow{From: from, To: sink, Energy: energy, PvEnergy: roundEnergy(f.Pv)})
+			}
+		}
+		if len(ef.Flows) > 0 {
+			list = append(list, ef)
+		}
+	}
+	slices.SortStableFunc(list, func(a, b EntityFlows) int {
+		if c := strings.Compare(a.Group, b.Group); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Title, b.Title)
+	})
+	return list
 }
