@@ -47,6 +47,7 @@ export interface EntityFlows {
 export interface FlowBucket {
   start: string;
   flows: Flow[];
+  entities?: EntityFlows[]; // what reached each consumer and loadpoint in the bucket
 }
 
 export interface FlowResult {
@@ -89,6 +90,15 @@ export interface ConsumerEnergy {
   title: string;
   energy: number; // kWh
   cost?: number; // undefined without price data
+}
+
+// one spoke of the solar share radar
+export interface SolarRadarPoint {
+  label: string; // short axis label: the hour, the day or the month
+  title: string; // the bucket as the caption names it
+  share: number | null; // percent of the bucket's energy from the sun, null without energy
+  energy: number; // kWh
+  weight: number; // percent of the period's energy of the device
 }
 
 // a single entity or a group in one hue

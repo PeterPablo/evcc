@@ -1529,7 +1529,14 @@
       "soc": "Charge",
       "temperature": "Temperature"
     },
-    "solarByMonth": "Solar share by month",
+    "solarShare": {
+      "allDevices": "All devices",
+      "caption": "{label}: {share} solar · {energy} · {weight} of the energy",
+      "device": "Device",
+      "energy": "Energy",
+      "self": "Solar",
+      "title": "Solar share"
+    },
     "sources": {
       "battery": "Battery",
       "cost": "Cost",

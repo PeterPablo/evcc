@@ -1352,7 +1352,14 @@
       "soc": "Ladestand",
       "temperature": "Temperatur"
     },
-    "solarByMonth": "Solaranteil je Monat",
+    "solarShare": {
+      "allDevices": "Alle Geräte",
+      "caption": "{label}: {share} Solar · {energy} · {weight} der Energie",
+      "device": "Gerät",
+      "energy": "Energie",
+      "self": "Solar",
+      "title": "Solaranteil"
+    },
     "sources": {
       "battery": "Batterie",
       "cost": "Kosten",

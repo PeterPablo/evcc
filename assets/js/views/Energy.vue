@@ -431,14 +431,25 @@
 						/>
 					</Card>
 					<Card
-						v-if="yearSessions.length"
-						:title="$t('energy.solarByMonth')"
+						v-if="solarHasData"
+						:title="$t('energy.solarShare.title')"
 						edge-to-edge
 						class="box-pull-out mb-4"
-						:label="$t('energy.solarByMonth')"
-						data-anchor="solar-by-month"
+						:label="$t('energy.solarShare.title')"
+						data-anchor="solar-share"
 					>
-						<SolarYearChart :period="PERIODS.YEAR" :sessions="yearSessions" />
+						<template v-if="solarDevices.length > 1" #actions>
+							<CustomSelect
+								:options="solarDeviceOptions"
+								:selected="solarDevice"
+								:aria-label="$t('energy.solarShare.device')"
+								@change="selectSolarDevice"
+							/>
+						</template>
+						<template #stats>
+							<StatRow :stats="solarStats" inline />
+						</template>
+						<SolarRadar :points="solarPoints" :label="$t('energy.solarShare.title')" />
 					</Card>
 					<MetersCard
 						v-if="meters.length"
@@ -484,7 +495,8 @@ import FlowChart from "../components/Energy/FlowChart.vue";
 import GroupChart, { stepAlpha } from "../components/Energy/GroupChart.vue";
 import LegendList from "../components/Sessions/LegendList.vue";
 import CostGroupedChart from "../components/Sessions/CostGroupedChart.vue";
-import SolarYearChart from "../components/Sessions/SolarYearChart.vue";
+import SolarRadar from "../components/Energy/SolarRadar.vue";
+import CustomSelect from "../components/Helper/CustomSelect.vue";
 import type { Legend, Session } from "../components/Sessions/types";
 import IconSelectGroup from "../components/Helper/IconSelectGroup.vue";
 import IconSelectItem from "../components/Helper/IconSelectItem.vue";
@@ -536,6 +548,7 @@ import {
 	type SourcesDetail,
 	type PriceOverlay,
 	type TariffSlot,
+	type SolarRadarPoint,
 	OTHERS,
 	pendingStat,
 } from "../components/Energy/types";
@@ -627,7 +640,8 @@ export default defineComponent({
 		MetersCard,
 		SourcesModal,
 		CostGroupedChart,
-		SolarYearChart,
+		SolarRadar,
+		CustomSelect,
 	},
 	mixins: [formatter],
 	props: {
@@ -656,6 +670,8 @@ export default defineComponent({
 			loading: false,
 			// the charging sessions of the shown year, behind the CO2 and solar share charts
 			sessions: [] as Session[],
+			// the loadpoint the solar radar shows, empty for all of them
+			solarDevice: "",
 			// the period on screen, follows the route once its data is in: content of the
 			// previous period keeps its own axes until then
 			shown: resolveSpan(this.period, this.year, this.month, this.day),
@@ -831,17 +847,109 @@ export default defineComponent({
 		co2Devices(): number {
 			return new Set(this.co2Sessions.map((s) => s.loadpoint)).size;
 		},
-		// the calendar year of the shown span, the solar radar compares the months of it
-		yearSessions(): Session[] {
-			const year = this.from.getFullYear();
-			const from = fromParts(year, 0, 1).getTime();
-			const to = fromParts(year + 1, 0, 1).getTime();
-			return this.sessions
-				.filter((s) => {
-					const created = new Date(s.created).getTime();
-					return created >= from && created < to;
-				})
-				.sort((a, b) => new Date(a.created).getTime() - new Date(b.created).getTime());
+		// the loadpoints the flow buckets attribute energy to, the radar's device picker
+		solarDevices(): string[] {
+			const titles = new Set<string>();
+			for (const bucket of this.flow?.buckets || []) {
+				for (const entity of bucket.entities || []) {
+					if (entity.group === "loadpoint") titles.add(entity.title);
+				}
+			}
+			return [...titles].sort((a, b) => a.localeCompare(b));
+		},
+		solarDeviceOptions(): { name: string; value: string }[] {
+			return [
+				{ name: this.$t("energy.solarShare.allDevices"), value: "" },
+				...this.solarDevices.map((title) => ({ name: title, value: title })),
+			];
+		},
+		// the solar radar's spokes: the buckets of the period, for the picked loadpoint (all of
+		// them when none is picked) its energy and the solar share of it. The day's 15 minute
+		// buckets are summed to the hour, the month's spokes are its days, the year's its months
+		solarPoints(): SolarRadarPoint[] {
+			const period = this.effectivePeriod;
+			const sums = new Map<number, { energy: number; pv: number }>();
+			const keyOf = (ts: number): number => {
+				const { month, day, hour } = dateParts(ts);
+				if (period === PERIODS.DAY) return hour;
+				if (period === PERIODS.MONTH) return day - 1;
+				return month;
+			};
+			for (const bucket of this.flow?.buckets || []) {
+				let energy = 0;
+				let pv = 0;
+				for (const entity of bucket.entities || []) {
+					if (entity.group !== "loadpoint") continue;
+					if (this.solarDevice && entity.title !== this.solarDevice) continue;
+					for (const flow of entity.flows) {
+						energy += flow.energy;
+						pv += flow.pvEnergy || 0;
+					}
+				}
+				if (energy <= 0) continue;
+				const key = keyOf(new Date(bucket.start).getTime());
+				const sum = sums.get(key) || { energy: 0, pv: 0 };
+				sum.energy += energy;
+				sum.pv += pv;
+				sums.set(key, sum);
+			}
+			const { year, month, day } = dateParts(this.from);
+			const count =
+				period === PERIODS.DAY
+					? 24
+					: period === PERIODS.MONTH
+						? daysInMonth(year, month + 1)
+						: 12;
+			const total = [...sums.values()].reduce((acc, s) => acc + s.energy, 0);
+			return Array.from({ length: count }, (_, i) => {
+				const start =
+					period === PERIODS.DAY
+						? fromParts(year, month, day, i)
+						: period === PERIODS.MONTH
+							? fromParts(year, month, i + 1)
+							: fromParts(year, i, 1);
+				const sum = sums.get(i);
+				const energy = sum?.energy || 0;
+				return {
+					label:
+						period === PERIODS.YEAR
+							? this.fmtMonthNarrow(start)
+							: `${i + (period === PERIODS.MONTH ? 1 : 0)}`,
+					title:
+						period === PERIODS.DAY
+							? this.fmtTimeSlot(start, 60 * 60 * 1000)
+							: period === PERIODS.MONTH
+								? this.fmtDayMonth(start)
+								: this.fmtMonthYear(start),
+					energy,
+					weight: total ? (energy / total) * 100 : 0,
+					share: energy > 0 ? ((sum?.pv || 0) / energy) * 100 : null,
+				};
+			});
+		},
+		solarHasData(): boolean {
+			return this.solarPoints.some((p) => p.share != null);
+		},
+		// the period's share for the picked device, weighted by its energy
+		solarStats(): StatItem[] {
+			const points = this.solarPoints.filter((p) => p.share != null);
+			const energy = points.reduce((acc, p) => acc + p.energy, 0);
+			if (!energy) return [];
+			const pv = points.reduce((acc, p) => acc + (p.energy * (p.share || 0)) / 100, 0);
+			return [
+				{
+					key: "energy",
+					label: this.$t("energy.solarShare.energy"),
+					number: energy,
+					format: (v: number) => this.fmtKWh(v),
+				},
+				{
+					key: "solar",
+					label: this.$t("energy.solarShare.self"),
+					number: (pv / energy) * 100,
+					format: (v: number) => this.fmtPercentage(v, 0),
+				},
+			];
 		},
 		sessionColors(): Record<string, Record<string, string>> {
 			const titles = [
@@ -1668,6 +1776,10 @@ export default defineComponent({
 	},
 	watch: {
 		homeSourcesDetail: "refreshSources",
+		// a device the period no longer has leaves the radar on all of them
+		solarDevices(devices: string[]) {
+			if (this.solarDevice && !devices.includes(this.solarDevice)) this.solarDevice = "";
+		},
 		// runs before the page re-renders for the new period: the place to note what
 		// the user is looking at
 		fetchKey() {
@@ -1696,6 +1808,9 @@ export default defineComponent({
 	},
 	methods: {
 		groupColor,
+		selectSolarDevice(event: Event) {
+			this.solarDevice = (event.target as HTMLSelectElement).value;
+		},
 		// one value per slot, day or month spanning the whole period, so a running day
 		// stays empty on the right
 		buckets(group: string, key: "energy" | "returnEnergy"): number[] {
