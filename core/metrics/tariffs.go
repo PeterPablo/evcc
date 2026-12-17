@@ -146,7 +146,8 @@ func QueryTariffs(from, to time.Time, aggregate string) ([]TariffSlot, error) {
 		tx = db.Instance.Raw(`WITH b(s, e) AS (VALUES ` + bucketValues(buckets(from, to, aggregate)) + `)
 			SELECT MIN(t.ts) AS ts,
 				AVG(t.grid) AS grid, MIN(t.grid) AS grid_min, MAX(t.grid) AS grid_max,
-				AVG(t.feedin) AS feed_in, MIN(t.feedin) AS feed_in_min, MAX(t.feedin) AS feed_in_max
+				AVG(t.feedin) AS feed_in, MIN(t.feedin) AS feed_in_min, MAX(t.feedin) AS feed_in_max,
+				AVG(t.co2) AS co2, AVG(t.temperature) AS temperature
 			FROM b CROSS JOIN tariffs t ON t.ts >= b.s AND t.ts < b.e
 			GROUP BY b.s ORDER BY b.s`)
 	}

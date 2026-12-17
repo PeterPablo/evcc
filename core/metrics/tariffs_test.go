@@ -63,7 +63,9 @@ func TestQueryTariffs(t *testing.T) {
 	grid := 0.3
 	for i := range 3 {
 		v := grid + float64(i)/10
-		require.NoError(t, PersistTariffs(slot.Add(time.Duration(i)*15*time.Minute), &v, nil, nil, nil))
+		co2 := 250 + float64(i)*10
+		temperature := 20 + float64(i)
+		require.NoError(t, PersistTariffs(slot.Add(time.Duration(i)*15*time.Minute), &v, nil, &co2, &temperature))
 	}
 
 	res, err := QueryTariffs(slot.Add(15*time.Minute), slot.Add(45*time.Minute), "")
@@ -72,12 +74,15 @@ func TestQueryTariffs(t *testing.T) {
 	require.Equal(t, slot.Add(15*time.Minute).Unix(), res[0].Start.Unix())
 	require.InDelta(t, 0.4, *res[0].Grid, 0.001)
 	require.Nil(t, res[0].FeedIn)
+	require.InDelta(t, 260, *res[0].Co2, 0.001)
 
-	// one hour bucket: average with the slot range
+	// one hour bucket: average with the slot range, co2 and temperature too
 	agg, err := QueryTariffs(slot, slot.Add(time.Hour), "hour")
 	require.NoError(t, err)
 	require.Len(t, agg, 1)
 	require.InDelta(t, 0.4, *agg[0].Grid, 0.001)
 	require.InDelta(t, 0.3, *agg[0].GridMin, 0.001)
 	require.InDelta(t, 0.5, *agg[0].GridMax, 0.001)
+	require.InDelta(t, 260, *agg[0].Co2, 0.001)
+	require.InDelta(t, 21, *agg[0].Temperature, 0.001)
 }
