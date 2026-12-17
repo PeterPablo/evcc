@@ -13,12 +13,14 @@
 			/>
 			<label class="day-picker position-relative d-block" role="button">
 				<input
+					ref="dayInput"
 					type="date"
 					class="day-picker-input"
 					:value="dayIsoValue"
 					:min="dayIsoMin"
 					:max="dayIsoMax()"
 					data-testid="navigate-day"
+					@click="openDayPicker"
 					@change="
 						onDateInputChange(
 							($event.target as HTMLInputElement).value,
@@ -28,10 +30,11 @@
 				/>
 				<button
 					type="button"
-					class="btn btn-sm border-0 text-truncate h-100"
-					style="width: 11em"
+					class="btn btn-sm border-0 h-100 d-inline-flex align-items-center column-gap-2"
+					style="width: 12em"
 					tabindex="-1"
 				>
+					<shopicon-regular-calendar size="s" />
 					{{ dayLongName }}
 				</button>
 			</label>
@@ -148,6 +151,7 @@ import type { SelectOption } from "@/types/evcc";
 import { attachSwipeHandler } from "@/utils/swipe";
 import { hapticFeedback } from "@/utils/haptic";
 import { dayKey, daysInMonth, fromParts, plainDate, plainDateOf } from "@/utils/time";
+import "@h2d2/shopicons/es/regular/calendar";
 
 export default defineComponent({
 	name: "DateNavigator",
@@ -284,6 +288,18 @@ export default defineComponent({
 		emitDay(day: number) {
 			const clamped = Math.min(Number(day), daysInMonth(this.year, this.month));
 			this.$emit("update-date", { year: this.year, month: this.month, day: clamped });
+		},
+		// the field is invisible under the button: a click anywhere on it opens the
+		// picker, which the browser only shows for its own indicator otherwise
+		openDayPicker() {
+			const input = this.$refs["dayInput"] as HTMLInputElement | undefined;
+			if (!input) return;
+			try {
+				if (typeof input.showPicker === "function") input.showPicker();
+			} catch (e) {
+				// not a user gesture, or the browser refuses: the field keeps its
+				// native focus behaviour
+			}
 		},
 		onDateInputChange(value: string, target?: HTMLInputElement) {
 			if (target) target.blur();
