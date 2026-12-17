@@ -21,7 +21,7 @@ import {
 	hoverDot,
 	lineDefaults,
 } from "./echarts";
-import colors from "@/colors";
+import colors, { lighterColor, setAlpha } from "@/colors";
 import formatter from "@/mixins/formatter";
 import chartMixin from "./chartMixin";
 import type { UiForecastSlot } from "@/types/evcc";
@@ -76,8 +76,34 @@ export default defineComponent({
 			}
 			return points;
 		},
+		// the solar card fills its curve; here the value never returns to zero, so the fill fades out downwards
+		// instead of painting a block across the whole chart
+		areaGradient(): Record<string, unknown> {
+			const color = this.color;
+			return {
+				type: "linear",
+				x: 0,
+				y: 0,
+				x2: 0,
+				y2: 1,
+				colorStops: [
+					{ offset: 0, color: lighterColor(color) || color },
+					{ offset: 0.75, color: setAlpha(color, "00") || color },
+					{ offset: 1, color: setAlpha(color, "00") || color },
+				],
+			};
+		},
 		chartOption(): Record<string, unknown> {
 			const color = this.color;
+			// CO₂ intensity is an hourly rate like the price: a step stays true to the slots and does not
+			// interpolate values between them, while a temperature is a continuous quantity and stays smooth
+			const stepped = this.type === "co2";
+			const slots = this.slots;
+			const last = slots[slots.length - 1];
+			const data = [
+				...slots.map((s) => [s.start, s.value]),
+				...(stepped && last ? [[last.end, last.value]] : []),
+			];
 
 			// oxlint-disable-next-line typescript/no-this-alias
 			const vThis = this;
@@ -114,10 +140,12 @@ export default defineComponent({
 				series: [
 					{
 						type: "line",
-						data: this.slots.map((s) => [s.start, s.value]),
-						smooth: true,
+						data,
+						smooth: !stepped,
+						step: stepped ? "end" : undefined,
 						...hoverDot(color),
 						lineStyle: { color, ...lineDefaults },
+						areaStyle: stepped ? { color: this.areaGradient } : undefined,
 						markPoint: markPointLabel(
 							color,
 							this.tooltipVisible ? [] : this.markPoints,
@@ -131,7 +159,8 @@ export default defineComponent({
 	},
 	methods: {
 		fmtShort(value: number): string {
-			return this.type === "co2" ? this.fmtGrams(value) : this.fmtTemperature(value);
+			// the marker sits on a CO₂ intensity, not on an amount of CO₂ - the unit belongs next to the number
+			return this.type === "co2" ? this.fmtCo2Medium(value) : this.fmtTemperature(value);
 		},
 		fmtLong(value: number): string {
 			return this.type === "co2" ? this.fmtCo2Medium(value) : this.fmtTemperature(value);
