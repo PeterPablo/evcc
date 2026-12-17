@@ -354,6 +354,14 @@ export default defineComponent({
 					sub: co2.energy ? `ø ${this.fmtCo2Medium((co2.kg * 1000) / co2.energy)}` : "",
 					tooltip: this.$t("energy.co2.deviceTooltip"),
 				});
+			} else {
+				// no intensity in this period: the place stays and names the gap
+				list.push({
+					key: "co2",
+					label: this.$t("sessions.type.co2"),
+					empty: this.$t("energy.stat.noCo2"),
+					selectable: false,
+				});
 			}
 			if (this.cost !== undefined) {
 				list.push({
