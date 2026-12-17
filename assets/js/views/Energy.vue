@@ -188,6 +188,24 @@
 						<LegendList class="mt-4" :legends="gridLegends" @focus="focusGridLegend" />
 					</Card>
 					<Card
+						v-if="co2Slots.length"
+						:title="$t('energy.co2.title')"
+						edge-to-edge
+						class="box-pull-out mb-4"
+						:label="$t('energy.co2.title')"
+						data-anchor="co2-intensity"
+					>
+						<template #stats>
+							<StatRow :stats="co2Stats" inline />
+						</template>
+						<Co2Chart
+							:slots="tariffs"
+							:period="effectivePeriod"
+							:from="from"
+							:to="to"
+						/>
+					</Card>
+					<Card
 						v-if="pvSeries.length"
 						:title="productionTitle"
 						:parent="productionParent"
@@ -484,6 +502,7 @@ import EntityTreemap from "../components/Energy/EntityTreemap.vue";
 import EntityDetail from "../components/Energy/EntityDetail.vue";
 import EntityGroup from "../components/Energy/EntityGroup.vue";
 import PatternChart from "../components/Energy/PatternChart.vue";
+import Co2Chart from "../components/Energy/Co2Chart.vue";
 import { PANEL_EXTRA, priceVaries } from "../components/Energy/subPanel";
 import EntityChartToggle from "../components/Energy/EntityChartToggle.vue";
 import {
@@ -603,6 +622,7 @@ export default defineComponent({
 		VehicleIcon,
 		SourcesButton,
 		PatternChart,
+		Co2Chart,
 		EntityChartToggle,
 		MetersCard,
 		SourcesModal,
@@ -769,6 +789,27 @@ export default defineComponent({
 		},
 		deviceColors(): DeviceColors {
 			return deviceColorMap(store.state.deviceColors);
+		},
+		// tariff slots that carry a CO2 intensity: without one there is no series
+		co2Slots(): TariffSlot[] {
+			return this.tariffs.filter((t) => t.co2 != null);
+		},
+		// the period's mean grid intensity, time weighted by its buckets
+		co2Average(): number | undefined {
+			const known = this.co2Slots.map((t) => t.co2 as number);
+			return known.length ? known.reduce((acc, v) => acc + v, 0) / known.length : undefined;
+		},
+		co2Stats(): StatItem[] {
+			const average = this.co2Average;
+			if (average === undefined) return [];
+			return [
+				{
+					key: "co2",
+					label: this.$t("energy.co2.average"),
+					number: average,
+					format: (v: number) => this.fmtCo2Medium(v),
+				},
+			];
 		},
 		// the sessions of the shown span: they carry co2PerKWh and chargedEnergy, and our
 		// heating day rows are sessions too, so a device breakdown includes the heating

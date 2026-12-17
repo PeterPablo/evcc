@@ -1433,6 +1433,11 @@
       "discharge": "Discharge",
       "discharged": "Discharged"
     },
+    "co2": {
+      "average": "Average",
+      "title": "CO₂ intensity",
+      "unit": "g/kWh"
+    },
     "co2ByDevice": "CO₂ by device",
     "consumers": {
       "chart": {

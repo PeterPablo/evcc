@@ -1256,6 +1256,11 @@
       "discharge": "Entladung",
       "discharged": "Entladen"
     },
+    "co2": {
+      "average": "Durchschnitt",
+      "title": "CO₂-Intensität",
+      "unit": "g/kWh"
+    },
     "co2ByDevice": "CO₂ nach Gerät",
     "consumers": {
       "chart": {
