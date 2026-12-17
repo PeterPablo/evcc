@@ -77,7 +77,6 @@ import SourcesButton from "./SourcesButton.vue";
 import GroupChart, { type HistorySeries } from "./GroupChart.vue";
 import PatternChart from "./PatternChart.vue";
 import EntityTreemap from "./EntityTreemap.vue";
-import { energyLabel } from "./groups";
 import LegendList from "../Sessions/LegendList.vue";
 import type { Legend } from "../Sessions/types";
 import EntityChartToggle from "./EntityChartToggle.vue";
@@ -335,14 +334,27 @@ export default defineComponent({
 					},
 				];
 			}
+			// the measures the header names, in the order energy, CO₂, cost: what the card
+			// charts is picked by the labels rather than by the group's direction
 			const list: StatItem[] = [
 				{
 					key: "energy",
-					label: energyLabel((key) => this.$t(key), this.group, this.entities[0]?.isTemp),
+					label: this.$t("sessions.type.solar"),
 					number: this.energy,
 					format: kWh,
 				},
 			];
+			const co2 = this.co2Total;
+			if (co2) {
+				list.push({
+					key: "co2",
+					label: this.$t("sessions.type.co2"),
+					number: co2.kg,
+					format: (v: number) => this.fmtGrams(v * 1000),
+					sub: co2.energy ? `ø ${this.fmtCo2Medium((co2.kg * 1000) / co2.energy)}` : "",
+					tooltip: this.$t("energy.co2.deviceTooltip"),
+				});
+			}
 			if (this.cost !== undefined) {
 				list.push({
 					key: "cost",
@@ -354,17 +366,6 @@ export default defineComponent({
 						: "",
 					// the measure is picked by the energy and the CO₂, not by the cost
 					selectable: false,
-				});
-			}
-			const co2 = this.co2Total;
-			if (co2) {
-				list.push({
-					key: "co2",
-					label: this.$t("sessions.type.co2"),
-					number: co2.kg,
-					format: (v: number) => this.fmtGrams(v * 1000),
-					sub: co2.energy ? `ø ${this.fmtCo2Medium((co2.kg * 1000) / co2.energy)}` : "",
-					tooltip: this.$t("energy.co2.deviceTooltip"),
 				});
 			}
 			return list;
