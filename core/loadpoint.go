@@ -88,8 +88,13 @@ type Task = func()
 // Loadpoint is responsible for controlling charge depending on
 // Soc needs and power availability.
 type Loadpoint struct {
-	clock    clock.Clock // mockable time
-	bus      evbus.Bus   // event bus
+	clock clock.Clock // mockable time
+	bus   evbus.Bus   // event bus
+
+	// readings of the previous tick, so a day boundary that no tick falls on can be interpolated
+	// for either way of bookkeeping: the charge meter counter and evcc own accumulator
+	dayReading energyReading
+
 	site     site.API
 	pushChan chan<- messenger.Event // notifications
 	uiChan   chan<- util.Param      // client push messages
@@ -641,7 +646,11 @@ func (lp *Loadpoint) evChargeStopHandler() {
 		lp.resetPVTimer()
 	}
 
-	lp.stopSession()
+	// a heating device is metered by its own counter over the whole day; closing the session at
+	// every pause would book only the windows evcc switched the device on
+	if !lp.heatingDevice() {
+		lp.stopSession()
+	}
 }
 
 // evVehicleConnectHandler sends external start event
@@ -668,8 +677,12 @@ func (lp *Loadpoint) evVehicleConnectHandler() {
 	// immediately allow pv mode activity
 	lp.elapsePVTimer()
 
-	// create charging session
-	lp.createSession()
+	// create charging session — except for a self-metering heater, whose session is the day: opening one
+	// here would book a start meter from this moment and leave the day split in two rows (measured
+	// 2026-11-01: Brauchwasser's 4.58 kWh in a charging row, both day rows at 0). Patch 0008.
+	if !lp.heatingDevice() {
+		lp.createSession()
+	}
 
 	// reset energy-based charging plan offset
 	lp.planEnergyOffset = 0
@@ -688,8 +701,11 @@ func (lp *Loadpoint) evVehicleDisconnectHandler() {
 	// re-read odometer to catch delayed update (#30225)
 	lp.vehicleOdometer()
 
-	// session is persisted during evChargeStopHandler which runs before
-	lp.clearSession()
+	// session is persisted during evChargeStopHandler which runs before; a heating device reports
+	// A whenever it rests, so it keeps the day's session (see loadpoint_session.go)
+	if !lp.heatingDevice() {
+		lp.clearSession()
+	}
 
 	// clear locked plan goal on disconnect
 	lp.clearPlanLock()
@@ -2374,11 +2390,11 @@ func (lp *Loadpoint) updateChargeVoltages() {
 
 // publish charged energy and duration
 func (lp *Loadpoint) publishChargeProgress() {
-	if f, err := lp.chargeRater.ChargedEnergy(); err == nil {
+	if f, err := lp.sessionChargeEnergy(); err == nil {
 		// workaround for Go-E resetting during disconnect, see
 		// https://github.com/evcc-io/evcc/issues/5092
-		switch session := f - lp.chargedAtStartup; {
-		case !lp.connected():
+		switch session := f; {
+		case !lp.connected() && !lp.heatingDevice():
 			// chargers like go-e keep the last session's energy while disconnected
 
 		case session > maxSessionEnergy:
@@ -2719,7 +2735,7 @@ NO_DIM:
 	lp.publish(keys.Connected, lp.connected())
 	lp.publish(keys.Charging, lp.charging())
 
-	lp.resetHeatingSession()
+	lp.updateDaySession()
 
 	if sr, ok := api.Cap[api.StatusReasoner](lp.charger); ok && lp.GetStatus() == api.StatusB {
 		if r, err := sr.StatusReason(); err == nil {
